@@ -1,0 +1,213 @@
+"use strict";
+/* GIG-DRIFT: kleiner Server im Ablauf von GiG Games (Socket.IO, Server rechnet, Browser schickt nur Eingaben).
+   Ereignisse heißen wie bei GiG: room, state, input, settings, start, clock. */
+const path = require("path"), http = require("http"), crypto = require("crypto");
+const express = require("express"), { Server } = require("socket.io");
+const GAME = require("./public/shared/drift-game.js"), P = require("./public/shared/drift-physics.js"), TUNE = require("./public/shared/drift-tune.js");
+
+const STEP = 1000 / 60, SNAP = 1000 / 20, COUNTDOWN = 2500, MAX = 8, ROOMS = 20;
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const clamp = P.clamp;
+const text = (s, n) => (typeof s === "string" ? s.replace(/[\u0000-\u001f<>&"'`]/g, "").trim().slice(0, n) : "");
+const color = (c, d) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : d);
+const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+
+function cleanLook(l, prev) {
+  l = obj(l);
+  const car = typeof l.car === "string" && Object.hasOwn(P.CARS, l.car) ? l.car : prev.car;
+  return {
+    ...TUNE.clean(l, car, car === prev.car ? prev : undefined),
+    car,
+    paint: color(l.paint, prev.paint),
+    rim: color(l.rim, prev.rim),
+  };
+}
+const LOOK = { car: "s15", paint: "#eceae4", rim: "#dfe3e8" };
+function cleanSettings(s, prev, humans) {
+  s = obj(s);
+  const num = (v, a, b, d) => (Number.isInteger(v) ? clamp(v, a, b) : d);
+  return {
+    track: typeof s.track === "string" && Object.hasOwn(P.TRACKS, s.track) ? s.track : prev.track,
+    bots: clamp(num(s.bots, 0, 7, prev.bots), 0, MAX - humans),
+    level: num(s.level, 0, 2, prev.level),
+    collisions: typeof s.collisions === "boolean" ? s.collisions : prev.collisions,
+  };
+}
+
+function createServer() {
+  const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 64 * 1024, perMessageDeflate: false });
+  const PUB = path.join(__dirname, "public"), THREE = path.join(__dirname, "node_modules/three");
+  app.disable("x-powered-by");
+  app.get("/health", (q, r) => r.json({ ok: true }));
+  app.use("/vendor/three/build", express.static(path.join(THREE, "build"), { maxAge: "1d" }));
+  app.use("/vendor/three/addons", express.static(path.join(THREE, "examples/jsm"), { maxAge: "1d" }));
+  // Modelle und Schriften ändern sich selten, der Rest wird bei jedem Besuch auf Neuigkeiten geprüft
+  for (const d of ["models", "fonts"]) app.use("/" + d, express.static(path.join(PUB, d), { maxAge: "1d" }));
+  app.use(express.static(PUB));
+
+  const rooms = new Map();
+  const roomView = (room) => ({
+    code: room.code, hostId: room.hostId, phase: room.phase, settings: room.settings,
+    players: [...room.players.values()],
+    round: room.round && { id: room.round.id, startsAt: room.round.startsAt, roster: room.round.roster, meta: room.round.meta },
+  });
+  const push = (room) => io.to(room.code).emit("room", roomView(room));
+  const snapshot = (room, now) => io.to(room.code).volatile.emit("state", { roundId: room.round.id, serverNow: now, phase: room.phase, data: GAME.view(room.round.state) });
+
+  const IDLE = () => ({ axis: 0, throttle: 0, drift: false, tilt: 0, seq: 0 });
+  const entry = ({ id, name, look }) => ({ id, name, look });
+  // Zurück in die Lobby: der Host beendet die Session für alle
+  function stop(room) {
+    room.phase = "lobby";
+    room.round = null;
+    push(room);
+  }
+  // Wer einer laufenden Session beitritt, fährt sofort mit
+  function board(room, p, now) {
+    const r = room.round;
+    if (!r || !GAME.join(r.state, p.id, now)) return;
+    r.roster.push(entry(p));
+    r.connected.add(p.id);
+    r.controls[p.id] = IDLE();
+  }
+  function start(room, now) {
+    const roster = [...room.players.values()].map(entry);
+    const startsAt = now + COUNTDOWN,
+      state = GAME.init(roster.map((p) => p.id), startsAt, { settings: { drift: room.settings }, looks: Object.fromEntries(roster.map((p) => [p.id, p.look])) });
+    room.round = {
+      id: crypto.randomUUID(), startsAt, roster, state, meta: GAME.meta(state),
+      connected: new Set(roster.map((p) => p.id)), controls: Object.fromEntries(roster.map((p) => [p.id, IDLE()])), clock: startsAt,
+    };
+    room.phase = "countdown";
+    push(room);
+    snapshot(room, now);
+  }
+  let lastSnap = 0;
+  const timer = setInterval(() => {
+    const now = Date.now(), snap = now - lastSnap >= SNAP - 4;
+    if (snap) lastSnap = now;
+    for (const room of rooms.values()) {
+      const r = room.round;
+      if (!r || (room.phase !== "countdown" && room.phase !== "playing")) continue;
+      if (room.phase === "countdown" && now >= r.startsAt) (room.phase = "playing"), push(room);
+      if (room.phase === "playing") {
+        if (now - r.clock > 400) r.clock = now - 400; // nach Aussetzern nicht ewig aufholen
+        // Keine Eingabe mehr (Tab im Hintergrund, Leitung hängt): Pedale und Lenkung loslassen, wie bei GiG
+        for (const c of Object.values(r.controls)) if (now - (c.at || 0) > 450) Object.assign(c, { axis: 0, throttle: 0, tilt: 0, drift: false });
+        try {
+          while (r.clock + STEP <= now) GAME.tick(r.state, STEP / 1000, (r.clock += STEP), r);
+        } catch (e) {
+          console.error("Session abgebrochen:", e);
+          stop(room);
+          continue;
+        }
+      }
+      if (snap) snapshot(room, now);
+    }
+  }, 1000 / 120);
+
+  io.on("connection", (socket) => {
+    let code = null, budget = 0, since = 0;
+    const getRoom = () => rooms.get(code);
+    const on = (event, fn) =>
+      socket.on(event, (data, ack) => {
+        const reply = typeof ack === "function" ? ack : () => {}, now = Date.now();
+        if (now - since > 1000) (since = now), (budget = 0);
+        if (++budget > 120) return reply({ ok: false, error: "Zu viele Anfragen." });
+        try {
+          reply(fn(obj(data), now) || { ok: true });
+        } catch (e) {
+          console.error(event, e);
+          reply({ ok: false, error: "Das hat nicht geklappt." });
+        }
+      });
+    const fail = (error) => ({ ok: false, error });
+    function leave() {
+      const room = getRoom();
+      code = null;
+      if (!room) return;
+      socket.leave(room.code);
+      room.players.delete(socket.id);
+      const r = room.round;
+      if (r) {
+        GAME.leave(r.state, socket.id);
+        r.connected.delete(socket.id);
+        delete r.controls[socket.id];
+        r.roster = r.roster.filter((p) => p.id !== socket.id);
+      }
+      if (!room.players.size) return void rooms.delete(room.code);
+      if (room.hostId === socket.id) room.hostId = room.players.keys().next().value;
+      push(room);
+    }
+    function enter(room, d, now) {
+      code = room.code;
+      socket.join(code);
+      room.players.set(socket.id, { id: socket.id, name: text(d.name, 14) || "Fahrer", look: cleanLook(d.look, LOOK) });
+      room.settings = cleanSettings({}, room.settings, room.players.size);
+      board(room, room.players.get(socket.id), now);
+      push(room);
+      return { ok: true, code, id: socket.id };
+    }
+    on("clock", (d, now) => ({ ok: true, now }));
+    on("create", (d, now) => {
+      if (rooms.size >= ROOMS) return fail("Gerade sind zu viele Lobbys offen. Versuch es gleich nochmal.");
+      leave();
+      let c;
+      do c = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
+      while (rooms.has(c));
+      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "yard", bots: 3, level: 1, collisions: true }, 1), players: new Map(), round: null };
+      rooms.set(c, room);
+      return enter(room, d, now);
+    });
+    on("join", (d, now) => {
+      const room = rooms.get(text(d.code, 8).toUpperCase());
+      if (!room) return fail("Diese Lobby gibt es nicht.");
+      if (room.players.has(socket.id)) return { ok: true, code, id: socket.id };
+      if (room.players.size >= MAX) return fail("Die Lobby ist voll.");
+      leave();
+      return enter(room, d, now);
+    });
+    on("leave", () => leave());
+    on("me", (d) => {
+      const p = getRoom()?.players.get(socket.id);
+      if (!p) return fail("Keine Lobby.");
+      if (d.name !== undefined) p.name = text(d.name, 14) || p.name;
+      if (d.look) p.look = cleanLook(d.look, p.look);
+      push(getRoom());
+    });
+    on("settings", (d) => {
+      const room = getRoom();
+      if (!room || room.hostId !== socket.id || room.phase !== "lobby") return fail("Nur der Host kann das ändern, und nur in der Lobby.");
+      room.settings = cleanSettings(d.drift, room.settings, room.players.size);
+      push(room);
+    });
+    on("start", (d, now) => {
+      const room = getRoom();
+      if (!room || room.hostId !== socket.id) return fail("Nur der Host startet.");
+      if (room.phase !== "lobby") return fail("Die Session läuft schon.");
+      start(room, now);
+    });
+    on("stop", () => {
+      const room = getRoom();
+      if (!room || room.hostId !== socket.id) return fail("Nur der Host beendet die Session.");
+      if (room.round) stop(room);
+    });
+    on("input", (d, now) => {
+      const room = getRoom(), r = room?.round;
+      if (!r || room.phase !== "playing" || d.roundId !== r.id || !r.connected.has(socket.id)) return { ok: false };
+      if (d.kind === "controls") {
+        const ax = (n) => (typeof n === "number" && Number.isFinite(n) ? clamp(n, -1, 1) : 0);
+        Object.assign(r.controls[socket.id], { axis: ax(d.axis), throttle: ax(d.throttle), tilt: ax(d.tilt), drift: d.drift === true, seq: Number.isSafeInteger(d.seq) ? Math.max(0, d.seq) : 0, at: now });
+        return { ok: true };
+      }
+      return { ok: GAME.input(r.state, socket.id, d, now, r) === true };
+    });
+    socket.on("disconnect", leave);
+  });
+  return { app, server, io, rooms, close: () => new Promise((done) => (clearInterval(timer), io.close(done))) };
+}
+module.exports = { createServer };
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 8095;
+  createServer().server.listen(port, "0.0.0.0", () => console.log("GIG-DRIFT läuft auf http://localhost:" + port));
+}

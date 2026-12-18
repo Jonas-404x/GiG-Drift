@@ -1,0 +1,721 @@
+/* Eigenständige Web-Version: Laden, Menü, Lobby, Garage, Einstellungen und Ablauf. */
+import { Gfx } from "./gfx.js";
+import { Garage } from "./garage.js";
+import { Race } from "./race.js";
+import { Input, ACTIONS, MAPS, setBinds, bind, keyName } from "./input.js";
+import { LocalSession, OnlineSession } from "./session.js";
+import { Net } from "./net.js";
+import { EYES, CAR_IDS, defaultLook } from "./car.js";
+import { trackPath } from "./hud.js";
+import { audio } from "./engine-audio.js";
+import { Music } from "./music.js";
+import { Bench } from "./bench.js";
+import { TABS, DEFAULT_OPT, readOpt, raceOpt, CREDITS } from "./options.js";
+import { tuning, tabsOf, picsFor, slider, unit, SHOT, PRESETS } from "./tuning.js";
+
+const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TUNE = window.GiGDriftTune, { LIGHT } = TUNE, $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const LEVELS = ["Ruhig", "Zügig", "Wild"];
+const DEVICES = { solo: "Tastatur", p1: "Tastatur links", p2: "Tastatur rechts", pad0: "Gamepad 1", pad1: "Gamepad 2", pad2: "Gamepad 3", pad3: "Gamepad 4" };
+
+/* ---------- Ladebild ---------- */
+const load = {
+  el: $("#load"),
+  set(p, text) {
+    this.p = p <= 0 ? 0 : Math.max(this.p || 0, Math.min(1, p));
+    this.el.style.setProperty("--p", this.p);
+    $("output", this.el).textContent = Math.round(this.p * 100) + " %";
+    if (text) $("p", this.el).textContent = text;
+  },
+  open(text) {
+    this.n = (this.n || 0) + 1;
+    this.p = 0;
+    this.set(0, text);
+    this.el.classList.add("on");
+  },
+  // Den vollen Balken kurz stehen lassen, sonst springt er weg
+  async close() {
+    const n = this.n;
+    this.set(1);
+    await new Promise((ok) => setTimeout(ok, 460));
+    if (n !== this.n) return; // inzwischen lädt schon das Nächste
+    this.el.classList.remove("on");
+  },
+};
+load.set(0.2, "Garage wird geöffnet");
+
+/* ---------- gespeicherte Auswahl ---------- */
+const KEY = "gig-drift-2";
+const save = { name: "", car: "s15", looks: {}, drift: { track: "yard", bots: 3, level: 1, collisions: true }, best: {}, players: 2, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || "{}");
+  for (const k of Object.keys(save)) if (s[k] && typeof s[k] === typeof save[k]) save[k] = Array.isArray(save[k]) || typeof save[k] !== "object" ? s[k] : { ...save[k], ...s[k] };
+  // Ältere Version speicherte diese vier einzeln
+  for (const k of ["quality", "volume", "music", "camera"]) if (s[k] !== undefined && save.opt[k] === undefined) save.opt[k] = s[k];
+} catch { /* kaputter Speicher: Standard */ }
+if (!CAR_IDS.includes(save.car)) save.car = "s15";
+if (!P.TRACKS[save.drift.track]) save.drift.track = "yard";
+save.guests = save.guests.map((c) => (CAR_IDS.includes(c) ? c : "sx180"));
+const opt = (save.opt = readOpt(save.opt));
+setBinds(save.binds);
+// Jedes Auto behält sein eigenes Aussehen
+const HEX = /^#[0-9a-f]{6}$/i;
+const lookOf = (car) => {
+  const d = defaultLook(car), s = save.looks[car] || {};
+  return { ...d, ...TUNE.clean(s, car), car, paint: HEX.test(s.paint) ? s.paint : d.paint, rim: HEX.test(s.rim) ? s.rim : d.rim };
+};
+const store = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(save));
+  } catch { /* privater Modus */ }
+};
+
+/* ---------- Aufbau ---------- */
+const ui = $("#ui"), hud = $("#hud"), gfx = new Gfx($("#game")), input = new Input(), net = new Net(), bench = new Bench();
+const applyGfx = () => {
+  Object.assign(gfx.opt, { res: opt.res, bloom: opt.bloom, shadows: opt.shadows });
+  gfx.setQuality(opt.quality);
+};
+applyGfx();
+let music = null, garage = null, race = null, screen = "", mode = "solo", last = performance.now(), lastStart = null;
+let who = 0, tab = "auto", setTab = "grafik", bindSet = "solo", waiting = null, from = "";
+// Wessen Auto gerade in der Garage steht: 0 = eigenes, sonst Gast im Splitscreen
+const carNow = () => (who ? save.guests[who - 1] : save.car);
+const toast = (t) => {
+  const e = $("#toast");
+  e.textContent = t;
+  e.classList.add("on");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => e.classList.remove("on"), 3200);
+};
+const applySound = () => {
+  audio.setMasterVolume(opt.volume);
+  audio.setMix({ engine: opt.engine, effects: opt.effects, tyres: opt.tyres, ui: opt.clicks });
+};
+const wake = () => {
+  audio.init();
+  if (!audio.ctx) return;
+  applySound();
+  // Eigener Weg an Motorfilter und Gesamtlautstärke vorbei
+  music ??= new Music(audio.ctx);
+  tune();
+};
+// Musik läuft in Menü, Lobby und Garage. Beim Fahren nur auf Wunsch, bei laufendem Motor leiser
+const tune = () => {
+  if (!music) return;
+  const v = (race ? opt.drive : opt.music) * (bench.on ? 0.2 : 1) * opt.volume;
+  music.volume.gain.setTargetAtTime(v * 0.75, audio.ctx.currentTime, 0.12);
+  document.hidden || !v ? music.stop() : music.start();
+};
+const applyInput = () => Object.assign(input.opt, { steer: opt.steer, dead: opt.dead, vib: opt.vib });
+applyInput();
+addEventListener("pointerdown", wake);
+addEventListener("keydown", wake);
+function newGarage() {
+  garage?.dispose();
+  garage = new Garage(gfx, lookOf(carNow()));
+  garage.oncar = () => {
+    tools();
+    thumbs();
+  };
+  garage.onload = (p) => {
+    const r = $("#ring");
+    r.classList.toggle("on", booted && p < 1 && !!garage?.loading);
+    r.style.setProperty("--p", p);
+    if (!booted) load.set(0.25 + p * 0.5);
+  };
+  garage.sens = opt.garage;
+}
+let booted = false;
+
+/* ---------- Bausteine ---------- */
+const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = { back: svg('<path d="M15 5l-7 7 7 7"/>'), next: svg('<path d="M9 5l7 7-7 7"/>'), copy: svg('<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15V7a3 3 0 0 1 3-3h7"/>') };
+const head = (t, jp) => `<header><button class="icon" data-act="back" aria-label="Zurück">${ICON.back}</button><h1>${t}</h1><span class="jp" lang="ja" aria-hidden="true">${jp}</span></header>`;
+const stepper = (label, key, text) => `<div class="row"><span>${label}</span><div class="step"><button data-act="step" data-k="${key}" data-d="-1" aria-label="${label} weniger">−</button><output>${text}</output><button data-act="step" data-k="${key}" data-d="1" aria-label="${label} mehr">+</button></div></div>`;
+const toggle = (label, act, on, k = "") => `<button class="row tog" role="switch" aria-checked="${on}" data-act="${act}" data-k="${k}"><span>${label}</span><i></i></button>`;
+const tabs = (list, now, act) => `<div class="tabs" role="tablist">${list.map(([v, n]) => `<button role="tab" aria-selected="${v === now}" data-act="${act}" data-v="${v}">${n}</button>`).join("")}</div>`;
+const key = (a, map = "solo") => `<kbd>${MAPS[map][a][0] ? esc(keyName(MAPS[map][a][0])) : "–"}</kbd>`;
+function driveSettings(d, maxBots) {
+  return `<div class="tracks" role="radiogroup" aria-label="Strecke">${Object.values(P.TRACKS).map((t) => `
+      <button class="track ${t.mood}" role="radio" aria-checked="${t.id === d.track}" data-act="track" data-v="${t.id}">
+        <svg viewBox="0 0 150 92" aria-hidden="true"><path d="${trackPath(G.trackOf(t.id), 150, 92)}"/></svg>
+        <b>${t.name}</b><small>${t.lot ? "Offener Platz" : (G.trackOf(t.id).length / 1000).toFixed(1).replace(".", ",") + " km"}</small><span lang="ja" aria-hidden="true">${t.kanji}</span></button>`).join("")}</div>
+    <div class="rows">${stepper("Bots", "bots", Math.min(d.bots, maxBots))}${d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : ""}</div>`;
+}
+/* Eine Zeile der Einstellungen; was erst ab der nächsten Runde gilt, fehlt während der Fahrt */
+function optRow([k, label, type, ...a]) {
+  if (race && a.at(-1) === "menu") return "";
+  if (type === "toggle") return toggle(label, "opt", opt[k], k);
+  if (type === "range") return slider("opt:" + k, label, a[0], a[1], a[2], opt[k], a[3](opt[k]));
+  return `<div class="pickrow"><span>${label}</span><div class="chips" role="radiogroup" aria-label="${label}">${a[0].map(([v, n]) => `<button role="radio" aria-checked="${opt[k] === v}" data-act="optpick" data-k="${k}" data-v="${v}">${n}</button>`).join("")}</div></div>`;
+}
+const bindRows = () => `<h2>Tasten</h2>${tabs([["solo", "Allein und online"], ["p1", "Splitscreen links"], ["p2", "Splitscreen rechts"]], bindSet, "bindset")}
+  <div class="rows">${ACTIONS.map(([a, n]) => `<button class="row bind" data-act="bind" data-v="${a}"${waiting === a ? ' data-wait=""' : ""}><span>${n}</span>${waiting === a ? "<em>Taste drücken</em>" : `<em>${MAPS[bindSet][a].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join(" ") || "Nicht belegt"}</em>`}</button>`).join("")}</div>
+  <button class="row solo" data-act="unbind"><span>Tasten auf Standard setzen</span></button>
+  <p class="keys">Gamepad: <kbd>RT</kbd> Gas, <kbd>LT</kbd> Bremse, <kbd>A</kbd> Handbremse, <kbd>X</kbd> Nitro, <kbd>B</kbd> Kamera, <kbd>Y</kbd> zurücksetzen, rechter Stick umsehen, Steuerkreuz oben Blitzer, unten Licht</p>`;
+const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Autos berühren sich", "collide", save.drift.collisions)}<button class="row" data-act="resetopt"><span>Alle Einstellungen zurücksetzen</span></button></div>
+  <h2>Automodelle</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>`;
+
+const SCREENS = {
+  home: () => `<div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div>
+    <nav>${[["solo", "Einzelspieler", "単走"], ["local", "Lokaler Mehrspieler", "仲間"], ["online", "Online", "通信"], ["garage", "Garage", "車庫"], ["settings", "Einstellungen", "設定"]]
+      .map(([a, t, j], i) => `<button class="${i ? "" : "main"}" data-act="go" data-v="${a}"><span>${t}</span><span class="jp" lang="ja" aria-hidden="true">${j}</span></button>`).join("")}</nav>`,
+  solo: () => head("Einzelspieler", "単走") + `<div class="scroll">${driveSettings(save.drift, 7)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`,
+  local: () => {
+    const pads = input.pads().length;
+    return head("Lokaler Mehrspieler", "仲間") + `<div class="scroll"><div class="rows">${stepper("Spieler", "players", save.players)}
+      ${Array.from({ length: save.players }, (_, i) => `<button class="row" data-act="device" data-i="${i}"><span>Spieler ${i + 1}</span><em>${DEVICES[save.devices[i]]}${save.devices[i].startsWith("pad") && +save.devices[i][3] >= pads ? " · nicht verbunden" : ""}</em></button>`).join("")}</div>
+      ${driveSettings(save.drift, 8 - save.players)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`;
+  },
+  /* Letzter Blick aufs Auto vor der Runde */
+  pick: () => {
+    const n = mode === "local" ? save.players : 1, d = save.drift, bots = Math.min(d.bots, 8 - n), l = lookOf(carNow());
+    return head("Dein Auto", "出走") + `<div class="scroll">${n > 1 ? tabs(Array.from({ length: n }, (_, i) => [String(i), "Spieler " + (i + 1)]), String(who), "who") : ""}
+      <div class="bigname"><h2>${P.CARS[l.car].sub}</h2><b>${P.CARS[l.car].name}</b></div>
+      <div class="rows"><button class="row" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>
+      <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${bots ? bots + (bots > 1 ? " Bots" : " Bot") : "Ohne Bots"}</em></button></div></div>
+      <button class="main" data-act="play">Losfahren</button>
+      <p class="keys">${n > 1 ? `Links: ${key("hand", "p1")} Handbremse, ${key("nitro", "p1")} Nitro · Rechts: ${key("hand", "p2")} Handbremse, ${key("nitro", "p2")} Nitro` : `${key("gas")}${key("left")}${key("brake")}${key("right")} fahren · ${key("hand")} Handbremse · ${key("nitro")} Nitro · ${key("gas")}+${key("brake")} Burnout · ${key("cam")} Kamera · ${key("center")} Kamera zentrieren · ${key("reset")} zurücksetzen · ${key("light")} Licht · ${key("strobe")} Blitzer`}</p>`;
+  },
+  online: () => head("Online", "通信") + `<form data-form="join"><label class="field"><span>Dein Name</span><input name="name" maxlength="14" autocomplete="nickname" value="${esc(save.name)}" placeholder="Fahrer"></label>
+      <button class="main" type="button" data-act="create">Lobby erstellen</button>
+      <label class="field"><span>Oder Code eingeben</span><input name="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"></label><p class="err" role="alert"></p></form>`,
+  lobby: () => {
+    const r = net.room, host = r.hostId === net.id, d = r.settings, T = P.TRACKS[d.track];
+    return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
+      <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
+      ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>Bots</span><em>${d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
+      <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button></div>
+      ${host ? `<button class="main" data-act="begin">Losfahren</button>` : `<p class="keys wait">Der Host startet gleich. Wer später kommt, steigt einfach ein.</p>`}`;
+  },
+  garage: () => {
+    const l = lookOf(carNow()), list = tabsOf(l.car), W = garage.car?.model.id === l.car ? garage.car.model.info.wheels : null, deg = (w) => (w ? Math.round(((w.camber * 180) / Math.PI) * 2) / 2 : 0);
+    if (!list.some((t) => t[0] === tab)) tab = "auto";
+    return head("Garage", "車庫") + tabs(list, tab, "tab") + `<div class="scroll">${tuning(l, tab, [deg(W?.f), deg(W?.r)])}</div>`;
+  },
+  settings: () => head("Einstellungen", "設定") + tabs(Object.entries(TABS).map(([k, [n]]) => [k, n]), setTab, "settab") + `<div class="scroll"><div class="rows">${TABS[setTab][1].map(optRow).join("")}</div>${setTab === "steuerung" ? bindRows() : setTab === "spiel" ? gameRows() : ""}</div>`,
+  pause: () => {
+    const on = race?.session.online, host = on && net.room?.hostId === net.id;
+    return `<h1>${on ? "Menü" : "Pause"}</h1><nav><button class="main" data-act="resume">Weiterfahren</button>${on ? (host ? `<button data-act="end">Alle zurück in die Lobby</button>` : "") : `<button data-act="again">Neu starten</button>`}<button data-act="go" data-v="settings">Einstellungen</button><button data-act="quit">${on ? "Lobby verlassen" : "Zum Menü"}</button></nav>`;
+  },
+};
+
+/* Neu zeichnen ohne Animation, wenn der Bildschirm derselbe bleibt; Fokus und Scrollstand bleiben */
+let sub = "";
+function show(name) {
+  const part = name === "garage" ? tab : name === "settings" ? setTab : "", same = name === screen, p = $("#panel"), fresh = !same || part !== sub, old = !fresh ? $(".scroll", p)?.scrollTop || 0 : 0;
+  const f = same && p.contains(document.activeElement) ? [...p.querySelectorAll("button,input,select")].indexOf(document.activeElement) : -1;
+  if (name !== screen) waiting = null;
+  const was = screen;
+  screen = name;
+  ui.className = !name ? "" : race ? "over" : "menu";
+  ui.dataset.screen = name;
+  p.innerHTML = name ? SCREENS[name]() : "";
+  if (same) {
+    if ($(".scroll", p)) {
+      $(".scroll", p).scrollTop = old;
+      if (part !== sub) $(".scroll", p).classList.add("swap");
+    }
+    if (f >= 0) p.querySelectorAll("button,input,select")[f]?.focus({ preventScroll: true });
+  } else {
+    p.classList.remove("in");
+    void p.offsetWidth;
+    p.classList.add("in");
+    if (name === "pause") $(".main", p)?.focus({ preventScroll: true });
+  }
+  sub = part;
+  if (race) return;
+  if (was === "garage" && name !== "garage") garage.close();
+  // Außerhalb von Garage und Autowahl steht immer das eigene Auto da
+  if (who && !["garage", "pick"].includes(name)) who = 0;
+  if (garage.look.car !== carNow()) showCar();
+  if (bench.on && !["garage", "pick"].includes(name)) bench.stop(), tune();
+  garage.shot = ["garage", "home", "pick"].includes(name) ? name : name === "lobby" ? "pick" : "race";
+  // Nur beim Öffnen und beim Reiterwechsel, sonst spränge die Kamera nach jeder Auswahl vom Teil weg
+  if (name === "garage" && fresh) garage.aim(SHOT[tab] || "");
+  garage.li = name === "garage" && tab === "licht" ? (garage.li & ~LIGHT.strobe) | (lookOf(carNow()).strobe ? LIGHT.strobe : 0) : garage.li & ~LIGHT.strobe;
+  tools();
+  thumbs();
+}
+const showCar = () => {
+  if (bench.on) bench.stop(), tune();
+  return garage.setLook(lookOf(carNow())).catch(() => toast("Das Auto konnte nicht geladen werden."));
+};
+/* Bilder der Teile in die Kacheln setzen, sobald sie gezeichnet sind */
+function thumbs() {
+  if (screen !== "garage" || race) return;
+  const set = (key, url) => {
+    for (const e of document.querySelectorAll("#panel [data-pic]")) if (e.dataset.pic === key) (e.style.backgroundImage = `url(${url})`), e.classList.add("on");
+  };
+  garage.thumbs(picsFor(lookOf(carNow()), tab), set);
+}
+
+/* Knöpfe unter dem Auto: wechseln, öffnen, einsteigen, Licht, Motor */
+const FLAPS = [["Türen", ["door_l", "door_r"]], ["Haube", ["hood"]], ["Kofferraum", ["trunk"]]];
+function tools() {
+  const t = $("#tools"), b = (text, act, on, i = "") => `<button data-act="${act}" data-i="${i}" aria-pressed="${!!on}">${text}</button>`;
+  const swap = ["pick", "lobby"].includes(screen), car = carNow();
+  t.hidden = !!race || !(swap || screen === "garage");
+  t.className = swap ? "swapcar" : "";
+  const motor = b("Motor", "motor", bench.on) + (bench.on ? `<button class="gas" data-gas>Gas</button>` : "");
+  t.innerHTML = t.hidden ? "" : swap
+    ? `<button class="arrow" data-act="next" data-d="-1" aria-label="Vorheriges Auto">${ICON.back}</button><strong>${P.CARS[car].name}</strong><button class="arrow" data-act="next" data-d="1" aria-label="Nächstes Auto">${ICON.next}</button>${screen === "pick" ? motor : ""}`
+    : FLAPS.map(([n, f], i) => (garage.has(f[0]) ? b(n, "flap", garage.opened[f[0]], i) : "")).join("") + (EYES[car] ? b("Innenraum", "sit", garage.inside) : "") + b("Licht", "light", garage.lights) + b("Blinker", "blink", garage.li & LIGHT.left) + motor;
+}
+
+/* ---------- Ablauf ---------- */
+const frames = (n) => new Promise((ok) => {
+  const f = () => (n-- > 0 ? requestAnimationFrame(f) : ok());
+  f();
+});
+let going = false; // zwischen Klick und fertiger Session
+async function run(make, devices) {
+  endRace();
+  going = true;
+  bench.stop();
+  load.open("Strecke wird aufgebaut");
+  show("");
+  garage.show(false);
+  await frames(2);
+  going = false;
+  const session = make();
+  if (!session) return toMenu(net.room ? "lobby" : "online");
+  const r = (race = new Race({
+    gfx, root: hud, session, input, devices, camera: opt.camera, opt: raceOpt(opt),
+    oncamera: (m) => ((opt.camera = m), store()),
+    onload: (p) => race === r && load.set(p),
+    best: save.best[session.track.id] || 0,
+    onbest: (v) => ((save.best[session.track.id] = v), store()),
+    help: Object.keys(save.best).length ? "" : "Einlenken, Handbremse antippen, dann gegenlenken",
+  }));
+  load.set(0.06, session.track.def.name);
+  tools();
+  tune();
+  input.active = true;
+  document.activeElement?.blur?.();
+  document.body.classList.toggle("touching", matchMedia("(pointer: coarse)").matches && session.humans.length === 1);
+  try {
+    await r.load();
+  } catch (e) {
+    console.error(e);
+    if (race !== r) return;
+    toMenu(session.online ? "online" : "home");
+    return toast("Die Strecke konnte nicht geladen werden.");
+  }
+  if (race === r) load.close();
+}
+function endRace() {
+  race?.dispose();
+  race = null;
+  input.active = false;
+  document.body.classList.remove("touching");
+  $("#load").classList.remove("on");
+}
+function toMenu(name) {
+  endRace();
+  audio.resume();
+  tune();
+  garage.show(true);
+  show(name);
+}
+function play() {
+  store();
+  const n = mode === "local" ? save.players : 1, ids = Array.from({ length: n }, (_, i) => "p" + (i + 1));
+  lastStart = () => run(() => new LocalSession({
+    settings: { ...save.drift, bots: Math.min(save.drift.bots, 8 - n) },
+    players: ids.map((id, i) => ({ id, name: n > 1 ? "Spieler " + (i + 1) : save.name || "Du", look: lookOf(i ? save.guests[i - 1] : save.car) })),
+  }), Object.fromEntries(ids.map((id, i) => [id, n > 1 ? save.devices[i] : "solo"])));
+  lastStart();
+}
+function pause(on) {
+  if (!race?.ready) return;
+  if (!race.session.online) race.session.paused = on;
+  input.active = !on;
+  input.keys.clear();
+  if (audio.ctx && !race.session.online) on ? audio.suspend() : audio.resume();
+  show(on ? "pause" : "");
+  if (!on) document.activeElement?.blur?.();
+}
+
+/* ---------- Online ---------- */
+net.onroom = (r) => {
+  if (going) return; // die Session liest gleich den neuesten Stand
+  if (race?.session.online) {
+    race.session.room(r);
+    if (r.phase === "lobby") return toMenu("lobby");
+    if (screen === "pause") show("pause");
+  }
+  const fresh = ["countdown", "playing"].includes(r.phase) && r.round?.roster.some((p) => p.id === net.id) && race?.session.round?.id !== r.round.id;
+  if (fresh) return void run(() => net.room?.round && new OnlineSession(net, net.room), { [net.id]: "solo" });
+  if (!race && ["online", "lobby"].includes(screen)) show("lobby");
+};
+net.onlost = () => {
+  if (race?.session.online || screen === "lobby") {
+    toMenu("online");
+    toast("Verbindung verloren.");
+  }
+};
+async function enter(event, data, btn) {
+  const err = $(".err");
+  if (err) err.textContent = "";
+  btn?.setAttribute("aria-busy", "true");
+  let r;
+  try {
+    await net.connect();
+    r = await net.ask(event, { name: save.name, look: lookOf(save.car), ...data });
+  } catch (e) {
+    r = { ok: false, error: e.message };
+  }
+  btn?.removeAttribute("aria-busy");
+  if (r.ok) {
+    if (!race && !going) show("lobby");
+    return;
+  }
+  const e = $(".err");
+  if (!e) return toast(r.error);
+  e.textContent = r.error;
+  e.classList.remove("shake");
+  void e.offsetWidth;
+  e.classList.add("shake");
+}
+const join = (code) => enter("join", { code });
+// In der Lobby gehören die Einstellungen dem Raum, sonst dem Gerät
+const online = () => screen === "lobby";
+const cfg = () => (online() ? net.room.settings : save.drift);
+async function change(p) {
+  if (online()) {
+    const r = await net.ask("settings", { drift: p });
+    if (!r.ok) toast(r.error);
+  } else {
+    Object.assign(save.drift, p);
+    store();
+    show(screen);
+  }
+}
+/* Aussehen ändern. Die Lobby erfährt es gebündelt, damit ein gezogener Regler nicht hundertmal sendet. */
+function look(p) {
+  if (p.car) who ? (save.guests[who - 1] = p.car) : (save.car = p.car);
+  else {
+    const car = carNow(), l = { ...lookOf(car), ...p }, d = defaultLook(car), o = {};
+    Object.assign(l, TUNE.clean(l, car));
+    // Nur merken, was vom Serienzustand abweicht
+    for (const k in l) if (k !== "car" && l[k] !== d[k]) o[k] = l[k];
+    save.looks[car] = o;
+  }
+  store();
+  clearTimeout(look.t);
+  if (net.room) look.t = setTimeout(() => net.room && net.ask("me", { look: lookOf(save.car) }), 220);
+  return p.car ? showCar() : garage.setLook(lookOf(carNow()));
+}
+/* Einstellungen anwenden */
+function setOpt(k, v) {
+  opt[k] = v;
+  store();
+  if (["quality", "shadows"].includes(k)) {
+    applyGfx();
+    newGarage();
+    garage.show(true);
+    garage.shot = "race";
+  } else if (["res", "bloom"].includes(k)) {
+    Object.assign(gfx.opt, { res: opt.res, bloom: opt.bloom });
+    k === "res" ? gfx.resize() : gfx.build();
+  }
+  applySound();
+  tune();
+  applyInput();
+  garage.sens = opt.garage;
+  $("#fps").hidden = !opt.fps;
+  if (!race) return;
+  race.setOpt(raceOpt(opt));
+  if (k === "camera") for (const w of race.views) w.cam.mode = v;
+}
+
+/* ---------- Bedienung ---------- */
+const ACT = {
+  go: (b) => {
+    const v = b.dataset.v;
+    if (v === "solo" || v === "local") mode = v;
+    if (v === "garage" || v === "settings") from = screen;
+    show(v);
+  },
+  back: () => {
+    if (screen === "lobby") net.leave();
+    show(screen === "pick" ? mode : ["garage", "settings"].includes(screen) && from ? (from === "lobby" && !net.room ? "online" : from) : screen === "lobby" ? "online" : "home");
+  },
+  play,
+  track: (b) => change({ track: b.dataset.v }),
+  step: (b) => {
+    const k = b.dataset.k, d = +b.dataset.d, c = cfg();
+    const bots = online() ? 8 - net.room.players.length : mode === "local" ? 8 - save.players : 7;
+    if (k === "bots") change({ bots: P.clamp(Math.min(c.bots, bots) + d, 0, bots) });
+    else if (k === "level") change({ level: P.clamp(c.level + d, 0, 2) });
+    else {
+      save.players = P.clamp(save.players + d, 2, 4);
+      store();
+      show(screen);
+    }
+  },
+  device: (b) => {
+    const i = +b.dataset.i, all = Object.keys(DEVICES).filter((k) => k !== "solo"), was = save.devices[i], next = all[(all.indexOf(was) + 1) % all.length], other = save.devices.indexOf(next);
+    if (other >= 0) save.devices[other] = was; // doppelte Belegung tauschen statt verbieten
+    save.devices[i] = next;
+    store();
+    show(screen);
+  },
+  who: (b) => {
+    who = +b.dataset.v;
+    show(screen);
+  },
+  collide: () => change({ collisions: !save.drift.collisions }),
+  // Autos
+  look: (b) => {
+    const k = b.dataset.k;
+    if (b.dataset.shot) garage.aim(b.dataset.shot);
+    look({ [k]: b.dataset.v });
+    show(screen);
+  },
+  preset: (b) => (look(PRESETS[b.dataset.v]), show(screen)),
+  car: (b) => {
+    if (b.dataset.v !== carNow()) look({ car: b.dataset.v });
+    show(screen);
+  },
+  next: (b) => {
+    const n = CAR_IDS.length;
+    look({ car: CAR_IDS[(CAR_IDS.indexOf(carNow()) + +b.dataset.d + n) % n] });
+    if (screen === "pick") show(screen);
+    else tools();
+  },
+  tab: (b) => ((tab = b.dataset.v), show(screen)),
+  flap: (b) => {
+    const on = b.getAttribute("aria-pressed") !== "true";
+    garage.open(FLAPS[+b.dataset.i][1], on);
+    if (!on) garage.car?.dice?.kick(0.12, 0, 0.1);
+    b.setAttribute("aria-pressed", on);
+  },
+  sit: (b) => (garage.sit(!garage.inside), b.setAttribute("aria-pressed", garage.inside)),
+  light: (b) => (garage.light(!garage.lights), b.setAttribute("aria-pressed", garage.lights)),
+  blink: (b) => ((garage.li ^= LIGHT.left | LIGHT.right), b.setAttribute("aria-pressed", !!(garage.li & LIGHT.left))),
+  motor: async () => {
+    if (bench.on) bench.stop();
+    else {
+      // Beim allerersten Klick lädt der Klang noch einen Moment
+      for (let i = 0; i < 30 && !audio.ready; i++) await new Promise((ok) => setTimeout(ok, 100));
+      if (race || bench.on || !["garage", "pick"].includes(screen)) return;
+      if (!bench.start(carNow())) toast("Der Ton konnte nicht gestartet werden.");
+    }
+    tune();
+    tools();
+  },
+  // Einstellungen
+  settab: (b) => ((setTab = b.dataset.v), (waiting = null), show(screen)),
+  opt: (b) => (setOpt(b.dataset.k, !opt[b.dataset.k]), show(screen)),
+  optpick: (b) => {
+    const k = b.dataset.k;
+    setOpt(k, typeof DEFAULT_OPT[k] === "number" ? +b.dataset.v : b.dataset.v);
+    show(screen);
+  },
+  bindset: (b) => ((bindSet = b.dataset.v), (waiting = null), show(screen)),
+  bind: (b) => ((waiting = waiting === b.dataset.v ? null : b.dataset.v), show(screen)),
+  unbind: () => ((save.binds = {}), setBinds(), store(), show(screen), toast("Tasten stehen auf Standard.")),
+  resetopt: () => {
+    const now = { ...opt };
+    for (const k in DEFAULT_OPT) if (!race || !["quality", "shadows"].includes(k)) opt[k] = DEFAULT_OPT[k];
+    if (now.quality !== opt.quality || now.shadows !== opt.shadows) setOpt("quality", opt.quality);
+    else setOpt("bloom", opt.bloom), gfx.resize();
+    show(screen);
+    toast("Einstellungen stehen auf Standard.");
+  },
+  // Online und Pause
+  create: (b) => enter("create", { settings: save.drift }, b),
+  copy: async (b) => {
+    const url = `${location.origin}${location.pathname}?join=${net.room.code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      $("em", b).textContent = "Kopiert";
+    } catch {
+      prompt("Link zum Teilen:", url);
+    }
+  },
+  begin: async () => {
+    const r = await net.ask("start");
+    if (!r.ok) toast(r.error);
+  },
+  end: async () => {
+    const r = await net.ask("stop");
+    if (!r.ok) toast(r.error);
+  },
+  resume: () => pause(false),
+  again: () => (audio.resume(), lastStart()),
+  quit: () => {
+    audio.resume();
+    const was = race?.session.online;
+    if (was) net.leave();
+    toMenu(was ? "online" : mode);
+  },
+};
+ui.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b || b.getAttribute("aria-busy")) return;
+  audio.playUi("click");
+  ACT[b.dataset.act](b);
+});
+/* Teile schon beim Überfahren am Auto zeigen; verlässt die Maus die Kachel, kommt die Auswahl zurück */
+let pre = null, preT = 0;
+const peek = (b) => {
+  if (b === pre) return;
+  pre = b;
+  clearTimeout(preT);
+  preT = setTimeout(() => {
+    if (race || screen !== "garage") return;
+    const l = lookOf(carNow());
+    if (pre) {
+      l[pre.dataset.k] = pre.dataset.v;
+      if (pre.dataset.shot) garage.aim(pre.dataset.shot);
+      if (tab === "licht") garage.li = l.strobe ? garage.li | LIGHT.strobe : garage.li & ~LIGHT.strobe;
+    }
+    garage.setLook(l);
+  }, pre ? 110 : 60);
+};
+ui.addEventListener("pointerover", (e) => e.pointerType === "mouse" && screen === "garage" && peek(e.target.closest("[data-pre]")));
+$("#panel").addEventListener("pointerleave", () => peek(null));
+// Gas im Stand: Knopf halten oder Gastaste
+const rev = (on) => ((bench.gas = on), $("[data-gas]")?.classList.toggle("on", on));
+ui.addEventListener("pointerdown", (e) => e.target.closest("[data-gas]") && rev(true));
+for (const n of ["pointerup", "pointercancel", "blur"]) addEventListener(n, () => bench.gas && rev(false));
+addEventListener("keyup", (e) => bench.gas && [...MAPS.solo.gas, "Space", "Enter"].includes(e.code) && rev(false));
+
+ui.addEventListener("input", (e) => {
+  const t = e.target, k = t.dataset.in;
+  if (t.type === "range") t.style.setProperty("--v", ((t.value - t.min) / (t.max - t.min)) * 100 + "%");
+  if (k?.startsWith("opt:")) {
+    const o = k.slice(4), v = +t.value, row = Object.values(TABS).flatMap((l) => l[1]).find((r) => r[0] === o);
+    setOpt(o, v);
+    $("output", t.parentElement).textContent = row[6](v);
+  } else if (unit[k]) {
+    look({ [k]: +t.value });
+    $("output", t.parentElement).textContent = unit[k](+t.value);
+  } else if (k) {
+    look({ [k]: t.value });
+    if (t.type === "color") t.parentElement.style.setProperty("--c", t.value);
+    else if (t.tagName === "INPUT") t.value = lookOf(carNow())[k];
+  } else if (t.name === "name") {
+    save.name = t.value.trim();
+    store();
+  } else if (t.name === "code") {
+    t.value = t.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (t.value.length === 6) join(t.value);
+  }
+});
+ui.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const c = e.target.code.value;
+  if (c.length === 6) join(c);
+  else $(".err").textContent = "Der Code hat sechs Zeichen.";
+});
+// Neue Taste aufnehmen: vor allen anderen Empfängern
+addEventListener("keydown", (e) => {
+  if (!waiting) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const a = waiting;
+  if (e.code === "Escape") waiting = null;
+  else if (!e.code || /^(F\d+|Meta|OS|ContextMenu)/.test(e.code)) return toast("Diese Taste gehört dem Browser.");
+  else {
+    waiting = null;
+    const swap = bind(bindSet, a, e.code), name = (k) => ACTIONS.find((l) => l[0] === k)[1];
+    save.binds = structuredClone(MAPS);
+    store();
+    if (swap.length) toast(`Getauscht mit „${name(swap[0])}“.`);
+  }
+  show(screen);
+}, true);
+addEventListener("keydown", (e) => {
+  if (e.code === "Escape") {
+    if (race) screen === "settings" ? show("pause") : pause(screen !== "pause");
+    else if (screen !== "home") ACT.back();
+  } else if (bench.on && MAPS.solo.gas.includes(e.code) && !e.code.startsWith("Arrow") && !e.target.matches("input,select")) rev(true);
+  else if (screen && /^Arrow(Up|Down)$/.test(e.code) && !e.target.matches("input,select")) {
+    const l = [...$("#panel").querySelectorAll("button,input,select")], i = l.indexOf(document.activeElement);
+    l[(i + (e.code === "ArrowDown" ? 1 : l.length - 1) + l.length) % l.length]?.focus();
+    e.preventDefault();
+  } else if (["pick", "lobby"].includes(screen) && !race && /^Arrow(Left|Right)$/.test(e.code) && !e.target.matches("input")) ACT.next({ dataset: { d: e.code === "ArrowRight" ? 1 : -1 } });
+});
+document.addEventListener("visibilitychange", () => {
+  tune();
+  if (document.hidden && bench.on) bench.stop(), tools();
+  if (document.hidden && race && !race.session.online && !screen) pause(true);
+});
+$("#pause").addEventListener("click", () => pause(true));
+// Touch: links lenken, rechts Pedale
+for (const b of document.querySelectorAll("#touch [data-t]")) {
+  const set = (on) => {
+    const k = b.dataset.t, t = input.touch;
+    b.classList.toggle("on", on);
+    if (k === "left" || k === "right") t.axis = on ? (k === "left" ? -1 : 1) : 0;
+    else t[k] = on;
+  };
+  b.addEventListener("pointerdown", (e) => (e.preventDefault(), b.setPointerCapture(e.pointerId), set(true)));
+  for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(n, () => set(false));
+}
+
+let padStart = false, fpsN = 0, fpsT = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.1, (t - last) / 1000);
+  fpsN++;
+  fpsT += t - last;
+  last = t;
+  if (fpsT > 500) {
+    if (opt.fps) $("#fps").textContent = Math.round((fpsN * 1000) / fpsT) + " FPS";
+    fpsN = fpsT = 0;
+  }
+  const st = race && input.pads().some((p) => p.buttons[9]?.pressed);
+  if (st && !padStart) pause(screen !== "pause");
+  padStart = st;
+  if (race) race.frame(dt);
+  else {
+    garage.buzz = bench.frame(dt);
+    garage.frame(dt);
+  }
+  gfx.adapt(dt);
+}
+
+/* ---------- Start ---------- */
+const q = new URLSearchParams(location.search), code = (q.get("join") || "").toUpperCase();
+newGarage();
+garage.show(true);
+$("#fps").hidden = !opt.fps;
+show(/^[A-Z0-9]{6}$/.test(code) ? "online" : "home");
+try {
+  await garage.ready;
+  load.set(0.82, "Licht an");
+  if (gfx.renderer.compileAsync) await gfx.renderer.compileAsync(garage.scene, garage.camera).catch(() => {});
+} catch (e) {
+  console.error(e);
+  toast("Das Auto konnte nicht geladen werden. Prüf deine Verbindung.");
+}
+load.set(0.94);
+requestAnimationFrame(loop);
+// Erst aufdecken, wenn wirklich ein fertiges Bild steht
+await frames(4);
+booted = true;
+if (screen === "online") {
+  load.close();
+  history.replaceState(null, "", location.pathname);
+  join(code);
+} else if (q.has("start")) {
+  // Start ohne Menü: ?start=solo&track=touge&bots=5&level=1
+  const n = (k, a, b, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? P.clamp(Math.round(+q.get(k)), a, b) : d);
+  Object.assign(save.drift, { track: P.TRACKS[q.get("track")] ? q.get("track") : save.drift.track, bots: n("bots", 0, 7, save.drift.bots), level: n("level", 0, 2, save.drift.level) });
+  mode = q.get("start") === "local" ? "local" : "solo";
+  play();
+} else {
+  load.close();
+  // Die anderen Autos in Ruhe vorab holen, dann wechselt die Garage sofort
+  if (!navigator.connection?.saveData && gfx.q > 0)
+    setTimeout(async () => {
+      for (const id of CAR_IDS) if (!race && id !== save.car) await fetch(`models/${id}.glb`, { priority: "low" }).then((r) => r.arrayBuffer(), () => {});
+    }, 2500);
+}
+window.GiGDrift = { gfx, input, net, save, bench, audio, get race() { return race; }, get garage() { return garage; }, get music() { return music; } };

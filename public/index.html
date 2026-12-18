@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#140c0a">
+<title>GIG-DRIFT</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23140c0a'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23e8452a'/%3E%3C/svg%3E">
+<style>
+/* Ladebild: steht schon, bevor irgendetwas anderes da ist. Ein driftendes Auto zieht zwei Reifenspuren als Balken. */
+body { background: #140c0a; margin: 0; }
+#load { position: fixed; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; background: #140c0a; color: #f6ead9; font: 500 16px/1.4 "IBM Plex Sans", system-ui, sans-serif; opacity: 0; visibility: hidden; transition: opacity .42s, visibility .42s; overflow: hidden; }
+#load.on { opacity: 1; visibility: visible; transition-duration: .12s; }
+#load::before { content: ""; position: absolute; left: 50%; top: 50%; width: min(62vmin, 520px); aspect-ratio: 1; translate: -50% -62%; border-radius: 50%; background: linear-gradient(#f2683c, #dd3b22 55%, #8e1d14); }
+#load b { position: relative; font-size: clamp(48px, 9vmin, 92px); line-height: 1; font-weight: 700; font-style: italic; letter-spacing: -.045em; }
+#load .road { position: relative; width: min(620px, 84vw); height: 92px; margin-top: 8vmin; }
+#load .road::before, #load .road i { content: ""; position: absolute; inset: 27px 0; --g: repeating-linear-gradient(100deg, #000 0 5px, transparent 5px 7px); background: linear-gradient(#f6ead9 0 0) top / 100% 11px no-repeat, linear-gradient(#f6ead9 0 0) bottom / 100% 11px no-repeat; mask: var(--g); }
+#load .road::before { opacity: .13; }
+#load .road i { clip-path: inset(0 calc(100% - var(--p, 0) * 100%) 0 0); transition: clip-path .5s cubic-bezier(.3, .6, .3, 1); }
+#load .car { position: absolute; left: 0; top: 50%; width: 100%; translate: calc(var(--p, 0) * 100%) -50%; transition: translate .5s cubic-bezier(.3, .6, .3, 1); }
+#load svg { display: block; width: 104px; height: 52px; margin-left: -54px; overflow: visible; fill: none; stroke: none; animation: slide 1.7s ease-in-out infinite; }
+@keyframes slide { 0%, 100% { transform: rotate(-13deg); } 50% { transform: rotate(-21deg) translateY(-2px); } }
+#load .say { position: relative; display: flex; justify-content: space-between; width: min(620px, 84vw); color: #c9b5a2; }
+#load p { margin: 0; }
+#load output { font-variant-numeric: tabular-nums; color: #f6ead9; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { #load svg { animation: none; transform: rotate(-13deg); } }
+</style>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="load" class="on" style="--p:.08">
+  <b>GIG-DRIFT</b>
+  <div class="road" aria-hidden="true"><i></i><div class="car"><svg viewBox="0 0 104 52">
+    <g fill="#0b0706"><rect x="13" y="1" width="18" height="8" rx="3"/><rect x="13" y="43" width="18" height="8" rx="3"/><rect x="72" y="1" width="17" height="8" rx="3" transform="rotate(24 80 5)"/><rect x="72" y="43" width="17" height="8" rx="3" transform="rotate(24 80 47)"/></g>
+    <path fill="#f6ead9" d="M9 6h70c12 0 20 6 22 14 1 4 1 8 0 12-2 8-10 14-22 14H9c-4 0-6-3-6-7V13c0-4 2-7 6-7z"/>
+    <path fill="#140c0a" d="M62 10c5 4 7 10 7 16s-2 12-7 16l-10-4V14z"/><path fill="#140c0a" d="M19 11l9 4v22l-9 4c-3-4-4-9-4-15s1-11 4-15z"/>
+    <path fill="#140c0a" opacity=".5" d="M30 9h20l-2 4H32zM30 43h20l-2-4H32z"/><path fill="#e8452a" d="M-1 5h6v42h-6z"/><path fill="#ffe9a8" d="M93 9c4 2 6 5 7 8l-7-2zM93 43c4-2 6-5 7-8l-7 2z"/></svg></div></div>
+  <div class="say" role="status"><p>Motor wird warm</p><output>8 %</output></div>
+</div>
+<canvas id="game" aria-label="Spielansicht"></canvas>
+<div id="hud"></div>
+<div id="touch" aria-hidden="true">
+  <div class="t-l"><button data-t="left"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button data-t="right"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+  <div class="t-r"><button data-t="nitro">Nitro</button><button data-t="hand">Drift</button><button data-t="brake">Bremse</button><button data-t="gas" class="gas">Gas</button></div>
+</div>
+<button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
+<div id="ui"><main id="panel"></main><div id="tools" role="toolbar" aria-label="Auto ansehen" hidden></div></div>
+<div id="ring" role="status" aria-label="Auto wird geladen"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle class="go" cx="60" cy="60" r="50" pathLength="1"/></svg></div>
+<div id="fps" hidden></div>
+<div id="toast" role="status"></div>
+<noscript>GIG-DRIFT braucht JavaScript.</noscript>
+<script src="shared/drift-physics.js"></script>
+<script src="shared/drift-tune.js"></script>
+<script src="shared/drift-game.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+/* Die Fahrt: verbindet Sitzung, Welt, Autos, Effekte, Kameras, Anzeige und Ton.
+   Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
+import * as THREE from "three";
+import { buildWorld, makeEnv, MOODS } from "./world.js";
+import { Car, loadCar, loadKit, EYES } from "./car.js";
+import { MOTORS } from "./motors.js";
+import { Cones } from "./cones.js";
+import { Effects } from "./fx.js";
+import { Hud } from "./hud.js";
+import { audio } from "./engine-audio.js";
+const P = window.GiGDriftPhysics;
+const { clamp, wrap, smooth } = P;
+const LAYOUT = {
+  1: [[0, 0, 1, 1]],
+  2: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]],
+  3: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5]],
+  4: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+};
+
+const { LIGHT } = window.GiGDriftTune;
+
+const NEUTRAL = { held: false, dx: 0, dy: 0, zoom: 0, lx: 0, ly: 0, center: false };
+export const CAM_MODES = 4; // Nah, Weit, Haube, Cockpit
+class ChaseCam {
+  constructor(mode = 0, opt = {}) {
+    this.opt = { fov: 0, dist: 0, shake: 1, look: 1, invert: false, wait: 1.4, ...opt };
+    this.camera = new THREE.PerspectiveCamera(60, 1.6, 0.12, 2600);
+    this.mode = mode;
+    this.yaw = null;
+    this.y = null;
+    this.shake = 0;
+    this.roll = 0;
+    // Freie Kamera: Versatz gegenüber der normalen Ansicht. want = Ziel, off = weich nachgezogen
+    this.want = { yaw: 0, pitch: 0, zoom: 0 };
+    this.off = { yaw: 0, pitch: 0, zoom: 0 };
+    this.away = 99; // Sekunden Fahrt seit dem Loslassen
+    this.eye = new THREE.Vector3();
+    this.q = new THREE.Quaternion();
+  }
+  /* Maus oder rechter Stick ziehen die Kamera um das Auto. Beim Weiterfahren kehrt sie von selbst zurück. */
+  free(dt, look, speed) {
+    const w = this.want, o = this.off, stick = Math.abs(look.lx) + Math.abs(look.ly) > 0;
+    if (look.held || stick) {
+      const m = this.opt.look, up = this.opt.invert ? -1 : 1;
+      w.yaw -= look.dx * 0.0052 * m + look.lx * dt * 3.4;
+      w.pitch = clamp(w.pitch + (look.dy * 0.0042 * m + look.ly * dt * 1.8) * up, -0.5, 1.15);
+      w.zoom = clamp(w.zoom + look.zoom * 0.0012, -0.95, 0.9);
+      this.away = 0;
+    } else if (speed > 3) this.away += dt;
+    if (look.center) this.away = 99;
+    const wait = this.opt.wait;
+    if (!look.held && !stick && this.away > wait) {
+      // Auf dem kürzesten Weg zurück, erst sanft, dann zügig
+      const turns = Math.round(w.yaw / (Math.PI * 2)) * Math.PI * 2, k = Math.exp(-dt * (this.away > 90 ? 9 : Math.min(3.2, (this.away - wait) * 2.4)));
+      w.yaw -= turns;
+      o.yaw -= turns;
+      for (const n in w) w[n] *= k;
+    }
+    const k = 1 - Math.exp(-dt * 20);
+    for (const n in o) o[n] += (w[n] - o[n]) * k;
+    return smooth(0.02, 0.35, Math.abs(o.yaw) + Math.abs(o.pitch) + Math.abs(o.zoom));
+  }
+  update(s, dt, g, left, back, look = NEUTRAL, car) {
+    const c = this.camera, inside = this.mode === 3 && car?.wheel && EYES[car.model.id], hood = this.mode === 2, far = this.mode === 1;
+    const moving = s.speed > 4 && s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading) > 0, dir = moving ? Math.atan2(s.vx, s.vz) : s.heading;
+    // Kamera folgt vor allem der Fahrtrichtung: so steht das Auto im Drift sichtbar quer
+    const want = s.heading + wrap(dir - s.heading) * (hood ? 0.25 : 0.66) * smooth(4, 12, s.speed);
+    if (this.yaw === null || Math.hypot(s.x - this.px, s.z - this.pz) > 8) (this.yaw = want), (this.y = g.y);
+    this.px = s.x;
+    this.pz = s.z;
+    this.yaw = wrap(this.yaw + wrap(want - this.yaw) * (1 - Math.exp(-dt * (hood ? 16 : 7.5))));
+    this.y += (g.y - this.y) * (1 - Math.exp(-dt * 14));
+    this.shake = Math.max(this.shake * Math.exp(-dt * 7), Math.min(1, s.hit * 0.11));
+    // Leichte Schräglage in den Drift hinein
+    this.roll += (clamp(s.slip, -0.8, 0.8) * -0.035 * smooth(6, 16, s.speed) - this.roll) * (1 - Math.exp(-dt * 4));
+    const f = this.free(dt, look, s.speed), o = this.off, intro = left > 0 ? smooth(0, 1.5, left) : 0;
+    const j = () => this.opt.shake * (Math.random() - 0.5) * (this.shake * 0.35 + Math.max(0, s.speed - 42) * 0.0012);
+    const near = inside && !intro ? 0.05 : 0.12;
+    let fov = (c.aspect < 1 ? 70 : 58) + Math.min(s.speed, 65) * 0.26 * (1 - intro) * (1 - f * 0.7) + s.boosting * 7;
+    if (inside && !intro) {
+      // Fahrersitz: hängt an der Karosserie, der Blick geht leicht in die Fahrtrichtung
+      const e = inside, B = car.body;
+      B.updateWorldMatrix(true, false);
+      c.position.copy(this.eye.set(e[0], e[1], e[2]).applyMatrix4(B.matrixWorld));
+      const yaw = (back ? Math.PI : 0) + o.yaw + clamp(wrap(this.yaw - s.heading), -0.55, 0.55) * 0.8, pitch = clamp(-0.1 - o.pitch, -1.2, 1);
+      c.quaternion.copy(B.getWorldQuaternion(this.q)).multiply(this.q.setFromEuler(new THREE.Euler(pitch, yaw + Math.PI, 0, "YXZ")));
+      fov = (c.aspect < 1 ? 78 : 66) + Math.min(s.speed, 65) * 0.12 + s.boosting * 4;
+    } else if (hood && !intro && !back && f < 0.02) {
+      const sh = Math.sin(s.heading), ch = Math.cos(s.heading), sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+      c.position.set(s.x + sh * 0.62, g.y + 1.13, s.z + ch * 0.62);
+      c.lookAt(s.x + sy * 12 + j(), g.y + 0.75 + g.slope * 12 + j(), s.z + cy * 12 + j());
+    } else {
+      const yaw = this.yaw + intro * 1.6 + (back ? Math.PI : 0), AIM = 0.7;
+      const dist = (far ? 7.4 : 5.5) + this.opt.dist + s.speed * 0.014 - s.boosting * 0.35 - intro * 0.6, h = (far ? 2.75 : 1.95) + this.opt.dist * 0.22 - intro * 0.95;
+      // Dieselbe Formel für normale und freie Ansicht: Kugel um das Auto, ohne Versatz ergibt sich die normale
+      const R = Math.max(2.5, Math.hypot(dist, h - AIM) * Math.exp(o.zoom)), p = clamp(Math.atan2(h - AIM, dist) + o.pitch, -0.12, 1.35), a = yaw + o.yaw, sa = Math.sin(a), ca = Math.cos(a), flat = Math.cos(p) * R;
+      c.position.set(s.x - sa * flat + j(), Math.max(g.y + 0.22, this.y + AIM + Math.sin(p) * R - g.slope * flat * 0.55 * Math.cos(o.yaw)) + j(), s.z - ca * flat + j());
+      const L = 3.2 * (1 - intro) * (1 - f);
+      c.lookAt(s.x + sa * L, this.y + 0.82 - intro * 0.25 - f * 0.2 + g.slope * L, s.z + ca * L);
+      c.rotateZ(this.roll * (1 - f) * (back ? -1 : 1));
+    }
+    c.near = near;
+    fov += this.opt.fov;
+    c.fov += (fov - c.fov) * (dt ? 1 - Math.exp(-dt * 6) : 1);
+    c.updateProjectionMatrix();
+  }
+}
+
+export class Race {
+  /* opts: gfx, root (Element für die Anzeige), session, input, devices{id:device}, camera, base, best, help, onbest(v), oncamera(m), onload(0…1), opt (Einstellungen, siehe options.js) */
+  constructor(opts) {
+    Object.assign(this, opts);
+    this.cars = new Map();
+    this.sounds = new Map();
+    this.rev = new Map();
+    this.views = [];
+    this.t = 0;
+    this.ready = false;
+  }
+  // Eigene Autos in voller Auflösung, alle anderen in der leichten Fassung
+  model(e) {
+    const low = !(this.hi && this.session.humans.includes(e.id));
+    return Promise.all([loadCar(e.look.car, low, this.base), loadKit(e.look, low, this.base).catch(() => {})]).then(([m]) => m);
+  }
+  add(e, model) {
+    const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base);
+    car.strobes = this.opt?.strobes !== false;
+    car.entry = e;
+    this.scene.add(car.group);
+    this.fx.attach(car);
+    if (me) {
+      const l = new THREE.SpotLight(0xe6eeff, this.session.track.def.mood === "city" ? 210 : 170, 80, 0.5, 0.8, 1.25);
+      l.position.set(0, 0.75, 2.1);
+      l.target.position.set(0, 0.1, 16);
+      car.group.add(l, l.target);
+      l.userData.full = l.intensity;
+      car.spot = l;
+      if (this.gfx.q > 0 && ["bay", "all"].includes(e.look.strobe)) {
+        car.bay = new THREE.PointLight(0xffffff, 0, 3.4, 1.5);
+        car.bay.position.set(0, 0.86, 1.2);
+        car.body.add(car.bay);
+      }
+    }
+    // Namen nur über Menschen, sonst wird es unübersichtlich
+    if (!e.bot && (!me || n > 1) && this.opt?.names !== false) car.group.add((car.tag = nameTag(e.name)));
+    this.cars.set(e.id, car);
+  }
+  remove(id) {
+    const c = this.cars.get(id);
+    this.cars.delete(id);
+    this.sounds.get(id)?.cs.dispose();
+    this.sounds.delete(id);
+    c.tag?.material.map.dispose();
+    c.tag?.material.dispose();
+    c.dispose();
+  }
+  // Online steigen Leute während der Fahrt ein und aus
+  crew() {
+    const S = this.session;
+    for (const id of [...this.cars.keys()]) if (!S.cars.has(id)) this.remove(id);
+    this.coming ??= new Set();
+    for (const e of S.roster)
+      if (!this.cars.has(e.id) && !this.coming.has(e.id)) {
+        this.coming.add(e.id);
+        this.model(e).then((m) => !this.dead && S.cars.has(e.id) && !this.cars.has(e.id) && this.add(e, m), () => {}).finally(() => this.coming.delete(e.id));
+      }
+  }
+  async load() {
+    const S = this.session, q = this.gfx.q, n = S.humans.length, r = this.gfx.renderer;
+    this.hi = q > 1 && n < 3;
+    await S.first;
+    // Alle Modelle vorab, damit beim Losfahren nichts nachlädt
+    let got = 0;
+    await Promise.all(S.roster.map((e) => this.model(e).then(() => this.onload?.(0.08 + (0.52 * ++got) / S.roster.length))));
+    if (this.dead) return;
+    await pause();
+    const scene = (this.scene = new THREE.Scene()), mood = S.track.def.mood;
+    r.toneMappingExposure = MOODS[mood].exposure;
+    this.world = buildWorld(scene, S.track, P, q);
+    this.env = makeEnv(r, mood);
+    scene.environment = this.env;
+    scene.environmentIntensity = MOODS[mood].envI;
+    this.onload?.(0.78);
+    await pause();
+    if (this.dead) return;
+    this.fx = new Effects(scene, mood, q, this.opt?.smoke ?? 1);
+    if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
+    for (const e of S.roster) this.add(e, await this.model(e));
+    const rects = LAYOUT[n] || LAYOUT[4], tall = innerHeight > innerWidth;
+    this.views = S.humans.map((id, i) => {
+      const rect = n === 2 && tall ? [0, i * 0.5, 1, 0.5] : rects[i], cam = new ChaseCam(this.camera || 0, this.opt?.cam), box = document.createElement("div");
+      box.className = "view";
+      box.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
+      this.root.append(box);
+      const hud = new Hud(box, S, id, { small: n > 1, name: n > 1 ? S.roster.find((e) => e.id === id).name : "", best: i ? 0 : this.best, help: this.help, opt: this.opt });
+      hud.onbest = (v) => (audio.playUi("lap"), i === 0 && this.onbest?.(v));
+      return {
+        id, cam, hud, box, rect, scene, camera: cam.camera, li: LIGHT.head,
+        before: () => {
+          const s = S.cars.get(id), y = this.ground(s).y;
+          this.world.follow(s.x, y, s.z);
+          for (const [cid, c] of this.cars) {
+            // Vom Fahrersitz aus soll das Licht unter dem Auto nicht durch den Boden scheinen
+            if (c.neon) c.neon.visible = !!c.look.glow && !c.neonOff && !(cid === id && cam.mode === 3);
+            if (!c.tag) continue;
+            const d = c.group.position.distanceTo(cam.camera.position), k = clamp(d * 0.075, 0.5, 2.4);
+            c.tag.visible = cid !== id && d > 8 && d < 75;
+            c.tag.scale.set(k * 4, k, 1);
+          }
+        },
+      };
+    });
+    this.step(0, true);
+    this.gfx.views = this.views;
+    this.onload?.(0.88);
+    if (r.compileAsync) await r.compileAsync(scene, this.views[0].camera).catch(() => {});
+    if (this.dead) return;
+    this.onload?.(0.96);
+    await pause();
+    if (this.dead) return;
+    this.gfx.render(0); // Texturen vor dem Losfahren hochladen
+    this.ready = true;
+  }
+  ground(s) {
+    const n = P.nearest(this.session.track, s.x, s.z, s.ti), H = this.world.H;
+    return { y: H.road(n.at), slope: H.slope(n.at), angle: n.angle, side: n.side };
+  }
+  sound(id, s, c, dt, dist) {
+    const S = this.session, me = S.humans.includes(id), thr = Math.max(0, c.throttle);
+    // Vor dem Start darf man schon am Gas spielen
+    if (S.now() < S.startsAt) {
+      const was = this.rev.get(id) || 1000;
+      s.rpm = was + (1000 + thr * 6000 - was) * Math.min(1, dt * 5);
+      this.rev.set(id, s.rpm);
+    }
+    if (!audio.ctx || !audio.ready) return;
+    let e = this.sounds.get(id);
+    if (!e) {
+      if (!me && (dist > 50 || this.sounds.size > S.humans.length + 2)) return;
+      const model = this.cars.get(id).entry.look.car, { type, pitch } = MOTORS[model] || MOTORS.s15;
+      e = { cs: audio.createCarSound({ car: model, type, pitch: pitch * (me ? 1 : 0.96 + (s.slot % 5) * 0.02) }, { volume: 0 }), shift: s.shiftAt };
+      this.sounds.set(id, e);
+    }
+    if (!me && dist > 90) {
+      // Platz für einen näheren Gegner machen
+      e.cs.dispose();
+      return void this.sounds.delete(id);
+    }
+    e.cs.setVolume(me ? (S.humans.length > 1 ? 0.65 : 1) : clamp(1 - dist / 55, 0, 1) ** 2 * 0.5);
+    const car = this.cars.get(id), view = me && S.humans.length < 2 ? this.views[0] : null, li = s.li ?? 1, idle = MOTORS[car.entry.look.car]?.idle || 950;
+    e.cs.horn(li & LIGHT.horn && (me || dist < 60));
+    if (me && car.ticked) e.cs.relay(car.wasLit);
+    e.cs.update({
+      // Die Physik dreht im Stand etwas höher als ein echter Leerlauf: unten auf die echte Drehzahl ziehen
+      rpm: s.rpm < 2000 ? idle + (Math.max(0, s.rpm - 1350) / 650) * (2000 - idle) : s.rpm, idleRpm: 950, maxRpm: 7600, throttle: thr, speed: s.speed,
+      slip: clamp((Math.abs(s.slip) - 0.1) * 1.7 * Math.min(1, s.speed / 9) + (s.speed < 8 && s.wheel > 8 ? 0.8 : 0), 0, 1),
+      burn: s.speed < 8 && s.wheel > 8 ? Math.min(1, (s.wheel - s.speed) / 14) : 0, inside: view?.cam.mode === 3,
+      surface: s.off > 0.5 ? 2 : 0, impact: s.hit * 2, shift: s.shiftAt !== e.shift, limiter: s.rpm > 7500, scrape: s.hit > 0.2 ? Math.min(1, s.speed / 25) : 0,
+    }, dt);
+    e.shift = s.shiftAt;
+  }
+  step(dt, first) {
+    const S = this.session, controls = {}, mouse = this.input.takeLook();
+    // Im Splitscreen gehört die Maus der Ansicht, in der geklickt wurde
+    const mx = mouse.x / innerWidth, my = mouse.y / innerHeight, under = this.views.find((v) => mx >= v.rect[0] && mx < v.rect[0] + v.rect[2] && my >= v.rect[1] && my < v.rect[1] + v.rect[3]);
+    for (const v of this.views) {
+      const c = (controls[v.id] = this.input.read(this.devices[v.id] || "none", dt));
+      v.back = c.back;
+      v.look = { ...NEUTRAL, ...(v === under ? mouse : null), lx: c.lx, ly: c.ly, center: c.center };
+      if (S.paused) continue;
+      if (c.reset && S.now() >= S.startsAt) S.reset(v.id);
+      const was = v.li, w = c.sw;
+      if (w.light) v.li ^= LIGHT.head;
+      if (w.high) v.li = (v.li ^ LIGHT.high) | LIGHT.head;
+      if (!(v.li & LIGHT.head)) v.li &= ~LIGHT.high;
+      // Blinker schließen sich aus, Warnblinker heißt beide
+      const both = LIGHT.left | LIGHT.right, turn = v.li & both;
+      if (w.left) v.li = (v.li & ~both) | (turn === LIGHT.left ? 0 : LIGHT.left);
+      if (w.right) v.li = (v.li & ~both) | (turn === LIGHT.right ? 0 : LIGHT.right);
+      if (w.hazard) v.li = turn === both ? v.li & ~both : v.li | both;
+      if (w.strobe) v.li ^= LIGHT.strobe;
+      if (w.dark) v.li ^= LIGHT.dark;
+      v.li = c.horn ? v.li | LIGHT.horn : v.li & ~LIGHT.horn;
+      if (v.li !== was) S.lights?.(v.id, v.li);
+      if (c.cam) {
+        v.cam.mode = (v.cam.mode + 1) % CAM_MODES;
+        // Ohne modellierten Innenraum (RX-7, einfache Grafik) gibt es kein Cockpit
+        if (v.cam.mode === 3 && !EYES[this.cars.get(v.id)?.model.id]) v.cam.mode = 0;
+        this.oncamera?.(v.cam.mode);
+      }
+    }
+    if (S.paused) return;
+    this.t += dt;
+    S.update(dt, controls);
+    this.crew();
+    const now = S.now(), list = [], H = this.world.H;
+    for (const [id, car] of this.cars) {
+      const s = S.cars.get(id), g = this.ground(s);
+      s.side = g.side;
+      // Eigene Schalter sofort zeigen, nicht erst nach der Antwort des Servers
+      const own = this.views.find((v) => v.id === id);
+      if (own) s.li = own.li;
+      car.update(s, dt, g);
+      list.push({ id, s, g, car, look: car.entry.look, c: controls[id] || { throttle: s.brake > 0.1 ? -s.brake : s.ax > 0.6 ? 1 : 0.3 } });
+    }
+    if (!first)
+      for (const { id, s, c, car } of list) {
+        this.fx.car(car, s, dt, (x, z) => H.road(P.nearest(S.track, x, z, s.ti).at), Math.max(0, c.throttle), now);
+        this.sound(id, s, c, dt, Math.min(...S.humans.map((h) => Math.hypot(S.cars.get(h).x - s.x, S.cars.get(h).z - s.z))));
+      }
+    this.fx.update(dt);
+    for (const v of this.views) {
+      const e = list.find((l) => l.id === v.id);
+      if (!e) continue;
+      v.cam.update(e.s, dt, e.g, (S.startsAt - now) / 1000, v.back, v.look, e.car);
+      if (dt && (Math.abs(e.s.slip) > 0.2 && e.s.speed > 6 || e.s.hit > 2 || (e.s.brake > 0.9 && e.s.wheel > 7 && e.s.speed < 4)) && (v.rum = (v.rum || 0) - dt) < 0) (v.rum = 0.1), this.input.rumble(this.devices[v.id] || "none", e.s.hit > 2 ? 0.9 : 0.08, e.s.hit > 2 ? 0.8 : 0.18 + Math.abs(e.s.slip) * 0.25);
+      v.hud.update(dt, e.s, list);
+    }
+    this.cones?.update(dt, list.map((l) => l.s));
+    this.world.update(this.t, this.views[0].camera);
+  }
+  /* Einstellungen während der Fahrt ändern */
+  setOpt(opt) {
+    this.opt = opt;
+    for (const v of this.views) {
+      Object.assign(v.cam.opt, opt.cam);
+      v.hud.setOpt(opt.hud);
+    }
+    for (const c of this.cars.values()) c.strobes = opt.strobes;
+  }
+  frame(dt) {
+    if (!this.ready) return;
+    this.step(dt);
+    this.gfx.render(dt);
+  }
+  dispose() {
+    this.dead = true;
+    this.ready = false;
+    this.gfx.views = [];
+    for (const id of [...this.cars.keys()]) this.remove(id);
+    for (const v of this.views) (v.hud.dispose(), v.box.remove());
+    this.fx?.dispose();
+    this.cones?.dispose();
+    this.world?.dispose();
+    this.env?.dispose();
+    this.session.dispose();
+  }
+}
+
+// Kurz Luft lassen, damit der Ladebalken weiterläuft
+const pause = () => new Promise((ok) => setTimeout(ok, 0));
+
+function nameTag(name) {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext("2d");
+  g.font = `600 34px "IBM Plex Sans",sans-serif`;
+  const w = Math.min(236, g.measureText(name).width + 36);
+  g.fillStyle = "rgba(232,69,42,.92)";
+  g.beginPath();
+  g.roundRect(128 - w / 2, 8, w, 48, 16);
+  g.fill();
+  g.fillStyle = "#f6ead9";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(name, 128, 33, 210);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, fog: false }));
+  s.scale.set(1.9, 0.475, 1);
+  s.position.y = 1.95;
+  s.renderOrder = 6;
+  return s;
+}

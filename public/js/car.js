@@ -1,0 +1,578 @@
+/* Auto-Optik: lädt die aufbereiteten Modelle und baut daraus beliebig viele Autos mit eigener Farbe.
+   Aufbereitung: blender/prepare_car.py, Quellen und Lizenzen: public/models/CREDITS.md */
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { canvasTex } from "./world.js";
+import { plateTex, bannerTex, carbonTex, titanTex, glowTex } from "./decals.js";
+import { Dice } from "./dice.js";
+const TUNE = window.GiGDriftTune, { LIGHT } = TUNE, { clamp, degToRad } = THREE.MathUtils;
+
+export const PAINTS = [
+  ["Perlweiß", "#eceae4"], ["Bay-Blau", "#0b3fa8"], ["Mitternacht", "#3a1466"], ["Aka-Rot", "#b3121a"],
+  ["Sonnenorange", "#e2560f"], ["Wasabi", "#6fae1f"], ["Tiefschwarz", "#0a0a0c"], ["Stahlsilber", "#8b929b"], ["Sakura", "#e58cae"], ["Zitrone", "#e5bd10"],
+];
+export const RIMS = [["Poliert", "#dfe3e8"], ["Weiß", "#f0f0f0"], ["Bronze", "#9a6a32"], ["Graphit", "#34363b"], ["Schwarz", "#0d0d0f"], ["Gold", "#d9a520"], ["Rot", "#b3121a"]];
+const DEFAULT = { s15: ["#eceae4", "#dfe3e8"], sx180: ["#b3121a", "#f0f0f0"], ae86: ["#eceae4", "#34363b"], rx7: ["#e5bd10", "#9a6a32"], r34: ["#0b3fa8", "#d9a520"] };
+export const CAR_IDS = Object.keys(DEFAULT);
+export const defaultLook = (car) => ({ ...TUNE.BASE, car, paint: DEFAULT[car][0], rim: DEFAULT[car][1] });
+export const BOT_LOOKS = [
+  { car: "sx180", paint: "#b3121a", rim: "#f0f0f0" }, { car: "ae86", paint: "#eceae4", rim: "#34363b" }, { car: "rx7", paint: "#e5bd10", rim: "#9a6a32" },
+  { car: "r34", paint: "#0b3fa8", rim: "#d9a520" }, { car: "s15", paint: "#3a1466", rim: "#f0f0f0" }, { car: "rx7", paint: "#b3121a", rim: "#dfe3e8" }, { car: "sx180", paint: "#e58cae", rim: "#f0f0f0" },
+];
+
+/* Werkstoffe der Lampen je Auto. Sie leuchten selbst, deshalb sitzt das Licht immer genau im Glas.
+   white = wie stark auch farblose Stellen hinten rot leuchten (klare Rückleuchten),
+   gain = Ausgleich für dunkle Texturen, bulbs = eigene Lampen hinter dem Glas, wenn das Modell keine hat, turn = Blinker daneben. */
+const LAMPS = {
+  s15: { mats: /lights_lod0|k_tail$/, white: 0.1, gain: 2.6, bulbs: [0.55, 0.488, 1.915, 0.034], turn: [0.67, 0.47, 1.885, 0.017] },
+  sx180: { mats: /vehiclelights|94_lights|headlight/, white: 0.05 },
+  ae86: { mats: /Reflector|TailightFrame/, white: 0.5, gain: 1.7 },
+  rx7: { mats: /Headlight_textures/, white: 0.05, gain: 1.6 },
+  r34: { mats: /lights/, white: 0.3 },
+};
+// Augenhöhe auf dem Fahrersitz (+x ist links). Der RX-7 fehlt: sein Modell hat innen nur Platzhalter.
+export const EYES = { s15: [-0.34, 1.0, -0.4], sx180: [0.34, 1.0, -0.4], ae86: [-0.34, 1.05, -0.45], r34: [-0.36, 1.1, -0.4] };
+function lampMaterial(src, uni, { white, gain = 1 }, shift) {
+  const m = src.clone();
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uni, { uWhite: { value: white }, uGain: { value: gain }, uShift: { value: shift } });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uShift; varying vec2 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=vec2(position.x,position.z+uShift);");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uTail,uHead,uWhite,uGain,uRev; uniform vec2 uTurn; uniform vec3 uFlashL,uFlashR; varying vec2 vAt;")
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        { vec3 c=diffuseColor.rgb; float l=max(c.r,max(c.g,c.b)), red=max(0.,c.r-max(c.g,c.b)), back=smoothstep(-1.35,-1.6,vAt.y), front=smoothstep(1.35,1.6,vAt.y), s=abs(vAt.x);
+          float turn=(vAt.x>0.?uTurn.x:uTurn.y)*smoothstep(.44,.6,s), lit=red+l*uWhite;
+          totalEmissiveRadiance+=vec3(1.,.045,.02)*uTail*uGain*lit*back*(1.-.8*turn)
+            +vec3(.95,.97,1.)*uRev*l*back*smoothstep(.62,.5,s)*.8
+            +vec3(1.,.3,.015)*turn*(6.*l+8.*lit)*(back+front)
+            +vec3(.86,.93,1.)*uHead*l*l*front+(vAt.x>0.?uFlashL:uFlashR)*l*front; }`);
+  };
+  m.customProgramCacheKey = () => "lamp2";
+  return m;
+}
+
+/* ---------- Werkstoffe mit fester Rolle ---------- */
+let shared;
+function common() {
+  const std = (color, roughness, metalness = 0, o) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...o });
+  return (shared ??= {
+    glass: std(0x0a0f12, 0.03, 0.2, { transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }),
+    lens: std(0xe8eef4, 0.04, 0, { transparent: true, opacity: 0.18, depthWrite: false }),
+    tyre: std(0x141416, 0.86),
+    disc: std(0x8f9399, 0.32, 0.95),
+    caliper: std(0xc22a12, 0.4, 0.1),
+    chrome: std(0xdfe3e8, 0.1, 1),
+    mirror: std(0xcfd6dc, 0.03, 1),
+    bolt: std(0xb9bdc4, 0.25, 1),
+    seat: std(0x1b1b1f, 0.92),
+    interior: std(0x151518, 0.85),
+    under: std(0x1d1d21, 0.7, 0.3),
+    solid: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.9, side: THREE.DoubleSide }),
+  });
+}
+
+/* ---------- Laden ---------- */
+const cache = new Map();
+let loader;
+const newLoader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/addons/libs/draco/gltf/"));
+export function loadCar(id = "s15", low = false, base = "models/", onprogress) {
+  const key = id + (low ? "_low" : "");
+  if (!cache.has(key)) {
+    loader ??= newLoader();
+    const job = Promise.all([loader.loadAsync(base + key + ".glb", onprogress), fetch(`${base}${id}.json`).then((r) => r.json())]).then(([g, info]) => prepare(g, info, id, low));
+    job.catch(() => cache.delete(key));
+    cache.set(key, job);
+  }
+  return cache.get(key);
+}
+/* Einzelteile fürs Tuning: Räder anderer Autos und Anbauteile */
+const kits = new Map(), done = new Map();
+function piece(key, url, make) {
+  if (!kits.has(key)) {
+    loader ??= newLoader();
+    const job = loader.loadAsync(url).then((g) => (done.set(key, make(g)), done.get(key)));
+    job.catch(() => kits.delete(key));
+    kits.set(key, job);
+  }
+  return kits.get(key);
+}
+const loadWheel = (id, low, base) => piece("w" + id + low, `${base}wheels/${id}${low ? "_low" : ""}.glb`, (g) => {
+  const parts = Object.values(prepare(g, { pivots: {} }, "", false).parts)[0], t = parts.find((p) => p[0] === "tyre")[1];
+  t.computeBoundingBox();
+  const b = t.boundingBox;
+  return { parts, r: (b.max.y - b.min.y) / 2, w: b.max.x - b.min.x };
+});
+const loadParts = (id, base) => piece("p" + id, `${base}${id}_parts.glb`, (g) => Object.fromEntries(g.scene.children.map((o) => {
+  const l = [];
+  o.traverse((m) => m.isMesh && l.push([m.material.name.replace(/\.\d+$/, ""), m.geometry]));
+  return [o.name, l];
+})));
+const foreign = (l) => l.wheel && l.wheel !== "orig" && l.wheel !== l.car;
+const wants = (l) => TUNE.PARTS[l.car] && (Object.keys(TUNE.PARTS[l.car]).some((k) => l[k]) || ["bay", "grill", "all"].includes(l.strobe));
+/* Alles, was ein Aussehen außer dem Automodell braucht */
+export const loadPiece = (kind, id, low, base = "models/") => (kind === "wheel" ? loadWheel(id, low, base) : loadParts(id, base));
+export const loadKit = (l, low = false, base = "models/") => Promise.all([foreign(l) && loadWheel(l.wheel, low, base), wants(l) && loadParts(l.car, base)]);
+
+/* Draco liefert teils normierte Ganzzahlen: zum Zusammenfassen alles auf Gleitkomma */
+function merge(list) {
+  for (const g of list) {
+    for (const a of Object.keys(g.attributes)) if (!["position", "normal", "color"].includes(a)) g.deleteAttribute(a);
+    for (const a of ["position", "normal"]) {
+      const s = g.attributes[a], t = new Float32Array(s.count * 3);
+      for (let i = 0; i < s.count; i++) t.set([s.getX(i), s.getY(i), s.getZ(i)], i * 3);
+      g.setAttribute(a, new THREE.BufferAttribute(t, 3));
+    }
+  }
+  return mergeGeometries(list);
+}
+/* Alles ohne Textur kommt mit Eckfarben in ein gemeinsames Netz: spart viele Zeichenaufrufe je Auto */
+function prepare(gltf, info, id, low) {
+  const out = { id, info, low, parts: {} }, C = common(), extra = [];
+  for (const root of gltf.scene.children) {
+    // Die leichte Fassung öffnet nie: Klappen wandern an ihren Platz in der Karosserie
+    const flap = low && SWING[root.name], bins = { solid: [], metal: [] }, parts = [];
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert();
+    root.traverse((m) => {
+      if (!m.isMesh) return;
+      const mat = m.material, name = mat.name.replace(/\.\d+$/, ""), g = m.geometry;
+      if (m !== root) g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+      if (name === "paint" || name === "rim" || C[name]) return parts.push([name, g]);
+      if (LAMPS[id]?.mats.test(name)) {
+        // Verschiebung des Teils merken, damit vorn und hinten auch an Klappen stimmt
+        mat.userData.lamp = root.name === "body" ? 0 : info.pivots[root.name][2];
+        return parts.push([name, g, mat]);
+      }
+      if (!mat.map && !mat.transparent && !mat.normalMap) {
+        const n = g.attributes.position.count, col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) mat.color.toArray(col, i * 3);
+        for (const a of Object.keys(g.attributes)) if (!["position", "normal"].includes(a)) g.deleteAttribute(a);
+        g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+        bins[mat.metalness > 0.5 ? "metal" : "solid"].push(g);
+        return mat.dispose();
+      }
+      mat.envMapIntensity = 0.9;
+      if (mat.transparent) mat.depthWrite = false;
+      parts.push([name, g, mat]);
+    });
+    for (const k in bins) if (bins[k].length) parts.push([k, merge(bins[k])]);
+    if (flap) {
+      for (const p of parts) p[1].translate(...info.pivots[root.name]);
+      extra.push(...parts);
+    } else out.parts[root.name] = parts;
+  }
+  if (low) {
+    // Je Werkstoff ein Netz
+    const by = new Map();
+    for (const p of [...out.parts.body, ...extra]) {
+      const k = p[2] || p[0];
+      by.set(k, [...(by.get(k) || []), p]);
+    }
+    out.parts.body = [...by.values()].flatMap((l) => (l.length > 1 && !l[0][2] ? [[l[0][0], merge(l.map((p) => p[1]))]] : l));
+  }
+  out.has = (n) => !!out.parts[n];
+  return out;
+}
+
+const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) => {
+  g.filter = "blur(13px)";
+  g.fillStyle = "rgba(0,0,0,.95)";
+  g.beginPath();
+  g.roundRect(26, 26, w - 52, h - 52, 22);
+  g.fill();
+}));
+const beamTex = () => (beamTex.t ??= canvasTex(256, 512, (g, w, h) => {
+  for (const x of [0.36, 0.64]) {
+    const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    r.addColorStop(0, "rgba(225,235,255,.6)");
+    r.addColorStop(0.4, "rgba(205,220,255,.2)");
+    r.addColorStop(1, "rgba(200,215,255,0)");
+    g.save();
+    g.translate(w * x, h * 0.7);
+    g.scale(w * 0.34, h * 0.68);
+    g.fillStyle = r;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
+  // Zum Auto hin und vorn weich auslaufen
+  g.globalCompositeOperation = "destination-in";
+  const m = g.createLinearGradient(0, 0, 0, h);
+  for (const [t, a] of [[0, 0], [0.25, 0.7], [0.6, 1], [0.8, 0.55], [1, 0]]) m.addColorStop(t, `rgba(0,0,0,${a})`);
+  g.fillStyle = m;
+  g.fillRect(0, 0, w, h);
+}));
+const smooth = (t) => t * t * (3 - 2 * t);
+// Öffnungswinkel: Türen um die Hochachse mit leichtem Anheben, Klappen um die Querachse
+const SWING = { door_l: ["y", 1.12], door_r: ["y", -1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
+
+// Lage des hinteren Kennzeichens: Höhe, Länge, Neigung nach oben
+const PLATE = { s15: [0.352, -2.186, 0.51], ae86: [0.647, -1.995, 0.16] };
+const strobeC = new THREE.Color();
+/* Radlauf aus dem Blech messen: je Winkel Abstand der Kante zur Radmitte und wie weit außen sie steht.
+   Damit lässt sich Gummi, das bei tiefem Auto und vollem Einschlag durchs Blech stieße, sauber abschneiden. */
+const BINS = 13;
+function archOf(model, drop) {
+  return (model.arch ??= Object.fromEntries(["f", "r"].map((k) => {
+    const W = model.info.wheels[k], R = new Array(BINS).fill(9), X = new Array(BINS).fill(0), v = new THREE.Vector3(), near = [];
+    for (const [name, geo] of model.parts.body) {
+      if (name !== "paint") continue;
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        const dy = v.y - W.y + drop, dz = v.z - W.z, d = Math.hypot(dy, dz);
+        if (v.x < W.x - 0.14 || dy < 0 || d < W.r * 0.85 || d > W.r * 1.5) continue;
+        const b = Math.round((Math.atan2(dy, dz) / Math.PI) * (BINS - 1));
+        near.push([b, d, v.x]);
+        X[b] = Math.max(X[b], v.x);
+      }
+    }
+    for (const [b, d, x] of near) if (x > X[b] - 0.05 && d < R[b]) R[b] = d;
+    // Kante selbst: wie weit außen das Blech dort steht
+    const L = X.map((_, b) => near.reduce((m, [c, d, x]) => (c === b && d < R[b] + 0.03 ? Math.max(m, x) : m), 0));
+    return [k, { R, X: L.map((x) => x || 9) }];
+  })));
+}
+function tyreMaterial(src, arch, W, drop, inv) {
+  const m = src.clone();
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uInv: inv, uR: { value: arch.R }, uX: { value: arch.X }, uC: { value: new THREE.Vector2(W.z, W.y - drop) } });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform mat4 uInv; varying vec3 vB;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvB=(uInv*modelMatrix*vec4(position,1.)).xyz;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uR[${BINS}],uX[${BINS}]; uniform vec2 uC; varying vec3 vB;`)
+      .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+        { vec2 q=vB.zy-uC; if(q.y>0.){ float a=atan(q.y,q.x)/3.14159265*${BINS - 1}.; int i=int(clamp(floor(a),0.,${BINS - 2}.)); float f=a-float(i);
+          float o=length(q)-mix(uR[i],uR[i+1],f); if(o>-.004&&abs(vB.x)>mix(uX[i],uX[i+1],f)-.03-o*1.8) discard; } }`);
+  };
+  m.customProgramCacheKey = () => "tyre1";
+  return m;
+}
+let extra;
+function extraMats() {
+  const phys = (o) => new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.05, ...o });
+  const std = (o) => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...o });
+  return (extra ??= {
+    carbon: phys({ map: carbonTex(), roughness: 0.42, metalness: 0.35 }),
+    black: phys({ color: 0x0b0b0d, roughness: 0.3 }),
+    metal: std({ color: 0xb4b8bf, roughness: 0.28, metalness: 1 }),
+    titan: std({ map: titanTex(), roughness: 0.2, metalness: 1 }),
+    soot: std({ color: 0x0a0908, roughness: 0.95 }),
+    strap: std({ color: 0xc81e14, roughness: 0.35 }),
+  });
+}
+
+export class Car {
+  constructor(model, look, q = 2, base = "models/") {
+    const C = common();
+    this.model = model;
+    this.base = base;
+    this.q = q;
+    this.group = new THREE.Group();
+    this.group.rotation.order = "YXZ";
+    this.body = new THREE.Group();
+    this.body.rotation.order = "YXZ";
+    this.group.add(this.body);
+    this.mats = {
+      paint: q > 0 ? new THREE.MeshPhysicalMaterial({ roughness: 0.36, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ roughness: 0.22, metalness: 0.25, side: THREE.DoubleSide }),
+      rim: new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.95, side: THREE.DoubleSide }),
+    };
+    this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uFlashR: { value: new THREE.Color(0) } };
+    const own = (m) => {
+      if (m.userData.lamp === undefined) return m;
+      const k = "lamp" + m.uuid;
+      return (this.mats[k] ??= lampMaterial(m, this.lampU, LAMPS[model.id], m.userData.lamp));
+    };
+    const add = (this.add = (parent, parts = []) => {
+      for (const [name, geo, mat] of parts) {
+        const m = new THREE.Mesh(geo, mat ? own(mat) : this.mats[name] || C[name]);
+        // Schatten der leichten Autos: Blech und Räder genügen
+        m.castShadow = !m.material.transparent && (!model.low || name === "paint" || name === "tyre");
+        m.receiveShadow = true;
+        if (m.material.transparent) m.renderOrder = name === "glass" ? 3 : 2;
+        parent.add(m);
+      }
+    });
+    const M = model.parts, I = model.info;
+    add(this.body, M.body);
+    this.flaps = {};
+    for (const n of Object.keys(SWING)) {
+      if (!M[n]) continue;
+      const g = new THREE.Group();
+      g.position.set(...I.pivots[n]);
+      add(g, M[n]);
+      this.body.add(g);
+      this.flaps[n] = { g, now: 0, want: 0 };
+    }
+    if (M.steer) {
+      const g = (this.wheel = new THREE.Group());
+      g.position.set(...I.pivots.steer);
+      this.wheelAxis = new THREE.Vector3(...I.steer);
+      add(g, M.steer);
+      this.body.add(g);
+    }
+    for (const n of ["plate", "exhaust"]) {
+      if (!M[n]) continue;
+      add((this[n] = new THREE.Group()), M[n]);
+      this.body.add(this[n]);
+    }
+    if (M.dice_a && !model.low) this.dice = new Dice(this, M);
+    // Karosserie so weit absenken, wie die Räder im Modell über dem Boden schwebten
+    this.drop = ["f", "r"].reduce((a, k) => a + ((I.wheels[k].y - (I.wheels[k].was ?? I.wheels[k].y)) / 2 || 0), 0);
+    this.body.position.y = this.drop;
+    this.inv = { value: new THREE.Matrix4() };
+    const arch = archOf(model, this.drop);
+    for (const k of ["f", "r"]) this.mats["tyre_" + k] = tyreMaterial(C.tyre, arch[k], I.wheels[k], this.drop, this.inv);
+    /* Aufbau je Rad: hub lenkt, tilt gibt den Sturz, spin dreht um die exakte Achse */
+    this.wheels = ["f", "r"].flatMap((k) => [1, -1].map((side) => {
+      const W = I.wheels[k], hub = new THREE.Group(), tilt = new THREE.Group(), spin = new THREE.Group(), wheel = new THREE.Group(), brake = new THREE.Group();
+      hub.position.set(W.x * side, W.y, W.z);
+      tilt.rotation.z = W.camber * side;
+      // Rechts um die Hochachse gedreht: Speichen zeigen dann wie beim echten Auto nach außen
+      wheel.rotation.y = side > 0 ? 0 : Math.PI;
+      brake.scale.x = side;
+      add(brake, M["brake_" + k] || M.brake_r);
+      spin.add(wheel);
+      tilt.add(spin);
+      hub.add(tilt, brake);
+      this.group.add(hub);
+      return { hub, tilt, spin, wheel, brake, side, W, front: k === "f", r: W.r, own: M["wheel_" + k] || M.wheel_r };
+    }));
+    const { bulbs, turn } = LAMPS[model.id];
+    this.bulbs = [];
+    if (bulbs) {
+      this.bulbGeo = [bulbs, turn].map((b) => new THREE.SphereGeometry(b[3], 16, 12));
+      for (const side of [1, -1])
+        this.bulbs.push([bulbs, turn].map((at, i) => {
+          const m = (this.mats["bulb" + side + i] = new THREE.MeshBasicMaterial()), b = new THREE.Mesh(this.bulbGeo[i], m);
+          b.position.set(at[0] * side, at[1], at[2]);
+          this.body.add(b);
+          return m.color;
+        }));
+    }
+    for (const n of ["led_l", "led_r"]) this.mats[n] = new THREE.MeshBasicMaterial({ color: 0x1a1a1e });
+    // Weicher Kontaktschatten, funktioniert auch ohne Schattenkarte
+    const sh = (this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })));
+    sh.position.y = 0.03;
+    sh.renderOrder = 1;
+    const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 19).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 })));
+    beam.position.set(0, 0.09, 11.2);
+    beam.renderOrder = 1;
+    this.group.add(sh, beam);
+    this.spinF = this.spinR = this.steer = this.steerV = 0;
+    this.roll = this.pitch = this.clock = 0;
+    this.flash = [0, 0];
+    this.strobes = true;
+    this.built = {};
+    this.setLook(look);
+    this.lamps(0, 0, 1);
+  }
+  setLook(look) {
+    const l = (this.look = { ...TUNE.BASE, ...look });
+    this.mats.paint.color.set(l.paint);
+    this.mats.rim.color.set(l.rim);
+    this.tune();
+  }
+  /* Felgen, Fahrwerk, Teile, Kennzeichen. Was noch lädt, kommt nach, solange das Aussehen dasselbe ist. */
+  tune() {
+    const l = this.look, B = this.built, low = !!this.model.low, alien = foreign(l), W = alien && done.get("w" + l.wheel + low), P = wants(l) ? done.get("p" + l.car) : {};
+    this.kit = null;
+    if ((alien && !W) || !P) this.kit = loadKit(l, low, this.base).then(() => !this.dead && this.look === l && this.tune(), () => {});
+    const wheel = W ? l.wheel : "orig";
+    for (const w of this.wheels) {
+      if (B.wheel !== wheel) {
+        w.wheel.clear();
+        this.add(w.wheel, W ? W.parts : w.own);
+        for (const m of w.wheel.children)
+          if (m.material === common().tyre) {
+            m.material = this.mats[w.front ? "tyre_f" : "tyre_r"];
+            m.onBeforeRender = () => this.inv.value.copy(this.body.matrixWorld).invert();
+          }
+        // Fremde Felgen auf Durchmesser und Breite dieses Autos bringen: Radhaus und Bodenkontakt passen dann immer
+        if (W) w.wheel.scale.set(clamp(w.W.w / W.w, 0.85, 1.25), w.r / W.r, w.r / W.r);
+        else w.wheel.scale.set(1, 1, 1);
+      }
+      const own = w.front ? l.camF : l.camR, c = own === null ? w.W.camber : degToRad(own);
+      w.tilt.rotation.z = c * w.side;
+      w.brake.rotation.z = (c - w.W.camber) * w.side;
+      // Nabe so hoch, dass das schräge Rad genau auf dem Boden steht
+      w.hub.position.set((w.W.x + l.track / 100) * w.side, own === null ? w.W.y : w.r * Math.cos(c) + w.W.w * 0.4 * Math.sin(c), w.W.z);
+    }
+    B.wheel = wheel;
+    this.body.position.y = this.drop + l.lift / 100;
+    if (TUNE.PARTS[l.car] && P) this.fitParts(l, P, B);
+    if (this.plate) this.fitPlate(l, B);
+    // Licht unter dem Auto
+    if (l.glow && !this.neon) {
+      this.neon = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 6.1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6 }));
+      this.neon.position.y = 0.045;
+      this.neon.renderOrder = 2;
+      this.group.add(this.neon);
+    }
+    if (this.neon) {
+      this.neon.visible = !!l.glow && !this.neonOff;
+      if (l.glow) this.neon.material.color.set(l.glow).multiplyScalar(1.7);
+    }
+  }
+  fitParts(l, P, B) {
+    const list = [...["front", "canards", "side", "wing", "rear", "exhaust", "tow"].map((k) => l[k]), l.banner && "banner", ["bay", "all"].includes(l.strobe) && "strobe_bay", ["grill", "all"].includes(l.strobe) && "strobe_grill"].filter(Boolean);
+    const key = list.join() + l.finish, text = l.banner + l.bannerC;
+    if (l.banner && B.banner !== text) {
+      const m = (this.mats.banner ??= new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.4, side: THREE.DoubleSide }));
+      m.map?.dispose();
+      m.map = bannerTex(l.banner, l.bannerC);
+      m.needsUpdate = true;
+      B.banner = text;
+    }
+    if (B.parts !== key) {
+      this.extras?.removeFromParent();
+      this.body.add((this.extras = new THREE.Group()));
+      for (const n of list) this.extras.add(this.part(n, P));
+      B.parts = key;
+    }
+    if (this.exhaust) this.exhaust.visible = !l.exhaust;
+  }
+  /* Ein Anbauteil als eigene Gruppe, in der gewählten Oberfläche */
+  part(n, P) {
+    const g = new THREE.Group(), D = extraMats(), f = this.look.finish;
+    g.name = n;
+    for (const [role, geo] of P[n] || []) {
+      const m = new THREE.Mesh(geo, role === "part" ? (f === "paint" ? this.mats.paint : D[f]) : this.mats[role] || D[role]);
+      m.castShadow = role !== "banner";
+      m.receiveShadow = true;
+      if (role === "banner") m.renderOrder = 4;
+      g.add(m);
+    }
+    return g;
+  }
+  fitPlate(l, B) {
+    const key = l.plate === "orig" ? "" : [l.plate, l.pArea, l.pClass, l.pKana, l.pNum, l.pText].join("|");
+    if ((B.plate || "") === key) return;
+    B.plate = key;
+    this.sign?.removeFromParent();
+    this.sign?.geometry.dispose();
+    this.sign = null;
+    this.mats.sign?.map.dispose();
+    this.plate.visible = !key;
+    if (!key) return;
+    const [y, z, tilt] = PLATE[this.model.id], eu = l.plate === "eu", gap = eu ? 0.034 : 0.008, m = (this.mats.sign ??= new THREE.MeshStandardMaterial({ roughness: 0.45 }));
+    m.map = plateTex(l);
+    m.needsUpdate = true;
+    const s = (this.sign = new THREE.Mesh(new THREE.BoxGeometry(eu ? 0.46 : 0.33, eu ? 0.101 : 0.165, 0.004), m));
+    s.rotation.set(-tilt, Math.PI, 0, "YXZ");
+    s.position.set(0, y + Math.sin(tilt) * gap, z - Math.cos(tilt) * gap);
+    s.castShadow = true;
+    this.body.add(s);
+  }
+  /* Grundlicht: brake 0…1, reverse, head 0 aus, 1 an, 2 Fernlicht */
+  lamps(brake, reverse, head = 1) {
+    const U = this.lampU, f = this.flash, k = Math.min(1, head) + (head > 1 ? 0.9 : 0), turn = U.uTurn.value;
+    U.uTail.value = brake > 0.05 ? 9 : 2.4 * Math.min(1, head);
+    U.uHead.value = 3 * k;
+    U.uRev.value = reverse ? 5 : 0;
+    const eye = ["head", "all"].includes(this.look.strobe), c = strobeC.set(this.look.strobeC);
+    [U.uFlashL.value, U.uFlashR.value].forEach((v, i) => v.copy(c).multiplyScalar(eye ? f[i] * 14 : 0));
+    this.bulbs.forEach(([main, side], i) => {
+      main.setRGB(0.25 + 5 * k, 0.25 + 5.4 * k, 0.27 + 6 * k);
+      if (eye && f[i]) main.copy(c).multiplyScalar(13 * f[i]).addScalar(0.3);
+      const t = i ? turn.y : turn.x;
+      side.setRGB(0.3 + 9 * t, 0.16 + 2.6 * t, 0.03);
+    });
+    ["led_l", "led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 12 * f[i] : 0.12));
+  }
+  /* Blinker und Blitzer laufen nach der eigenen Uhr des Autos. li = Schalterstellung */
+  signals(li, dt) {
+    this.clock += dt;
+    const on = (li & (LIGHT.left | LIGHT.right)) !== 0;
+    this.beat = on ? (this.beat || 0) + dt : 0;
+    const lit = +(on && this.beat % 0.72 < 0.38), T = this.lampU.uTurn.value, k = 1 - Math.exp(-dt * 34);
+    T.x += ((li & LIGHT.left ? lit : 0) - T.x) * k;
+    T.y += ((li & LIGHT.right ? lit : 0) - T.y) * k;
+    this.ticked = on && lit !== this.wasLit;
+    this.wasLit = lit;
+    const F = this.flash;
+    F[0] = F[1] = 0;
+    if (li & LIGHT.strobe && this.look.strobe && this.strobes) {
+      const t = this.clock, P = this.look.strobeP, burst = (x, n, gap) => +(x >= 0 && x < n * gap && x % gap < gap * 0.5);
+      if (P === "twin") F[0] = F[1] = burst(t % 0.62, 2, 0.09);
+      else if (P === "storm") {
+        const i = Math.floor(t * 15), h = (n) => Math.abs((Math.sin(n * 127.1) * 43758.5) % 1);
+        F[0] = +(h(i) > 0.5);
+        F[1] = +(h(i + 77) > 0.5);
+      } else {
+        F[0] = burst(t % 0.56, 3, 0.075);
+        F[1] = burst((t % 0.56) - 0.28, 3, 0.075);
+      }
+    }
+    this.neonOff = !!(li & LIGHT.dark);
+    if (this.neon) this.neon.visible = !!this.look.glow && !this.neonOff;
+    if (this.bay) {
+      this.bay.intensity = ["bay", "all"].includes(this.look.strobe) ? Math.max(...F) * 5 : 0;
+      this.bay.color.set(this.look.strobeC);
+    }
+  }
+  /* Lenkeinschlag der Vorderräder in Radiant, das Lenkrad dreht übersetzt mit */
+  turn(a) {
+    // Tief und weit eingeschlagen würde der Reifen durch den Kotflügel stoßen: dann rückt das Rad etwas nach innen
+    const l = this.look, tuck = Math.abs(Math.sin(a)) * clamp(0.02 + (-l.lift + l.track * 0.7) * 0.016, 0, 0.1);
+    for (const w of this.wheels)
+      if (w.front) {
+        w.hub.rotation.y = a;
+        w.hub.position.x = (w.W.x + l.track / 100 - (l.lift < 0 || l.track ? tuck : 0)) * w.side;
+      }
+    this.wheel?.quaternion.setFromAxisAngle(this.wheelAxis, a * 7);
+  }
+  open(name, on) {
+    if (this.flaps[name]) this.flaps[name].want = on ? 1 : 0;
+  }
+  /* Nur in der Garage: Klappen bewegen sich weich und lassen sich mittendrin umkehren */
+  moveFlaps(dt) {
+    for (const [n, f] of Object.entries(this.flaps)) {
+      if (f.now === f.want) continue;
+      f.now += Math.sign(f.want - f.now) * Math.min(Math.abs(f.want - f.now), dt / 0.9);
+      f.g.rotation[SWING[n][0]] = SWING[n][1] * smooth(f.now);
+    }
+  }
+  /* s = Physik-Zustand, ground = Höhe und Neigung der Strecke */
+  update(s, dt, ground) {
+    const g = this.group;
+    g.position.set(s.x, ground.y, s.z);
+    const rel = ground.angle - s.heading;
+    g.rotation.set(-Math.atan(ground.slope * Math.cos(rel)), s.heading, Math.atan(ground.slope * Math.sin(rel)));
+    const u = s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading);
+    // Schneller als etwa ein halber Speichenabstand je Bild würde flimmern und rückwärts laufen: dort sanft begrenzen
+    const turnRate = (v) => 30 * Math.tanh(v / 0.31 / 30);
+    this.spinF = (this.spinF + turnRate(s.brake > 0.9 && s.wheel > 6 && s.speed < 3 ? 0 : u) * dt) % (Math.PI * 2);
+    this.spinR = (this.spinR + turnRate(s.wheel) * dt) % (Math.PI * 2);
+    // Räder folgen der Physik gedämpft (kritisch gedämpfte Feder): kein Zittern beim Antippen der Tasten
+    const want = clamp(s.steer, -0.74, 0.74), w0 = 15, e = Math.exp(-w0 * dt), x = this.steer - want, c = this.steerV + w0 * x;
+    this.steer = want + (x + c * dt) * e;
+    this.steerV = (this.steerV - w0 * c * dt) * e;
+    this.turn(this.steer);
+    const k = 1 - Math.exp(-dt * 9);
+    this.roll += (clamp(s.ay * 0.0045, -0.06, 0.06) - this.roll) * k;
+    this.pitch += (clamp(-s.ax * 0.0038, -0.04, 0.04) - this.pitch) * k;
+    this.body.rotation.set(this.pitch, 0, this.roll);
+    for (const w of this.wheels) w.spin.rotation.x = w.front ? this.spinF : this.spinR;
+    const li = s.li ?? 1, head = li & LIGHT.high ? 2 : li & LIGHT.head ? 1 : 0;
+    this.signals(li, dt);
+    this.lamps(s.brake, u < -0.5, head);
+    this.beam.visible = head > 0;
+    this.beam.material.opacity = head > 1 ? 0.85 : 0.5;
+    if (this.spot) {
+      this.spot.intensity = this.spot.userData.full * [0, 1, 1.9][head];
+      this.spot.angle = head > 1 ? 0.62 : 0.5;
+    }
+    this.dice?.drive(s, dt);
+  }
+  dispose() {
+    this.dead = true;
+    this.group.removeFromParent();
+    this.bulbGeo?.forEach((g) => g.dispose());
+    this.sign?.geometry.dispose();
+    this.mats.sign?.map.dispose();
+    this.mats.banner?.map?.dispose();
+    for (const m of Object.values(this.mats)) m.dispose();
+    this.dice?.dispose();
+    for (const m of [this.contact, this.beam, this.neon].filter(Boolean)) (m.geometry.dispose(), m.material.dispose());
+  }
+}

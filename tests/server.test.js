@@ -1,0 +1,61 @@
+const test = require("node:test"), assert = require("node:assert");
+const { io } = require("socket.io-client"), { createServer } = require("../server.js");
+const rpc = (s, e, d) => new Promise((ok, no) => s.timeout(3000).emit(e, d, (err, r) => (err ? no(err) : ok(r))));
+const until = (s, e, f, ms = 12000) => new Promise((ok, no) => {
+  const t = setTimeout(() => no(new Error("Zeit um: " + e)), ms);
+  const h = (v) => f(v) && (clearTimeout(t), s.off(e, h), ok(v));
+  s.on(e, h);
+});
+test("Lobby, Rechte, Session, Ein- und Aussteigen", async (t) => {
+  const srv = createServer();
+  await new Promise((r) => srv.server.listen(0, r));
+  const url = "http://localhost:" + srv.server.address().port, a = io(url), b = io(url), c3 = io(url);
+  t.after(async () => { a.close(); b.close(); c3.close(); await srv.close(); });
+  const made = await rpc(a, "create", { name: "<b>Jo", look: { paint: "#FF0000", car: "__proto__" }, settings: { bots: 2 } });
+  assert.match(made.code, /^[A-Z2-9]{6}$/);
+  assert.equal((await rpc(b, "join", { code: "ZZZZZZ" })).ok, false);
+  const seen = until(a, "room", (r) => r.players.length === 2);
+  assert.equal((await rpc(b, "join", { code: made.code.toLowerCase(), name: "Bea" })).ok, true);
+  const room = await seen;
+  assert.equal(room.players[0].name, "bJo");
+  assert.equal(room.players[0].look.car, "s15");
+  assert.equal((await rpc(b, "settings", { drift: { bots: 1 } })).ok, false);
+  assert.equal((await rpc(b, "start", {})).ok, false);
+  await rpc(a, "settings", { drift: { bots: 99, track: "constructor" } });
+  const play = until(b, "room", (r) => r.phase === "playing");
+  assert.equal((await rpc(a, "start", {})).ok, true);
+  const r = await play;
+  assert.equal(r.settings.bots, 6);
+  assert.equal(r.settings.track, "yard");
+  assert.equal((await rpc(a, "settings", { drift: { bots: 1 } })).ok, false, "während der Fahrt gesperrt");
+  let seq = 0;
+  const drive = setInterval(() => b.emit("input", { kind: "controls", roundId: r.round.id, axis: 0, throttle: 1, seq: ++seq }), 50);
+  const st = await until(b, "state", (s) => s.data.players[b.id].speed > 8);
+  clearInterval(drive);
+  // Bleiben Eingaben aus (Tab im Hintergrund), lässt der Server das Gas los
+  const c = srv.rooms.get(r.code).round.controls[b.id];
+  assert.equal(c.throttle, 1);
+  for (let i = 0; i < 40 && c.throttle; i++) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(c.throttle, 0);
+  assert(st.data.players[b.id].lastSeq > 0);
+  assert(JSON.stringify(st).length < 8000, "Paket " + JSON.stringify(st).length);
+  // NaN und Müll dürfen nichts kaputt machen
+  a.emit("input", { kind: "controls", roundId: r.round.id, axis: "x", throttle: null });
+  a.emit("input", null);
+  // Dritter steigt mitten in der Fahrt ein, ein Bot macht Platz
+  const full = until(b, "room", (q) => q.players.length === 3);
+  assert.equal((await rpc(c3, "join", { code: r.code, name: "Cem", look: { car: "rx7" } })).ok, true);
+  const q3 = await full;
+  assert.equal(q3.round.roster.find((p) => p.id === c3.id).look.car, "rx7");
+  const s3 = await until(b, "state", (s) => s.data.players[c3.id]);
+  assert.equal(Object.keys(s3.data.players).length, 8);
+  c3.emit("leave", {});
+  await until(b, "state", (s) => !s.data.players[c3.id]);
+  const host = until(b, "room", (q) => q.hostId === b.id);
+  a.close();
+  await host;
+  assert.equal((await rpc(b, "state-quatsch", {}).catch(() => "still")), "still");
+  const back = until(b, "room", (q) => q.phase === "lobby");
+  assert.equal((await rpc(b, "stop", {})).ok, true);
+  assert.equal((await back).round, null);
+});

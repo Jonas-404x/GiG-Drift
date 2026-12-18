@@ -1,0 +1,346 @@
+"""Bereitet ein geladenes Automodell fürs Spiel auf.
+Aufruf: blender -b --factory-startup --python blender/prepare_car.py -- <auto-id> <quelle.glb> <zielordner>
+
+Ergebnis je Auto: <id>.glb (Garage, eigenes Auto), <id>_low.glb (Gegner, schwache Rechner), <id>.json (Maße, Drehpunkte).
+Knoten: body, door_l, door_r, hood, trunk, steer, wheel_f, wheel_r, brake_f, brake_r, je nach Auto plate, exhaust, dice_a, dice_b.
+Dazu wheels/<id>.glb: ein Rad allein, für den Felgentausch.
+Räder sind das linke Rad um den Nabenmittelpunkt, gerade gestellt: Drehachse = x. Der Sturz des Modells steht als camber in der json.
+Materialien mit bekannter Rolle (paint, glass, rim …) bekommen ihr Aussehen erst im Spiel, der Rest behält seine Texturen.
+Maße in cars.json beziehen sich auf ein auf 4.45 m Länge normiertes Auto: f = nach vorn, l = nach links, z = nach oben."""
+import bpy, bmesh, json, math, os, re, sys
+import numpy as np
+from mathutils import Matrix, Vector
+
+cid, src, out = sys.argv[sys.argv.index("--") + 1:][:3]
+cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cars.json"), encoding="utf8"))[cid]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=src)
+sc = bpy.context.scene
+objs = [o for o in sc.objects if o.type == "MESH"]
+rx = lambda k: re.compile(cfg[k]) if cfg.get(k) else None
+tag = lambda o, m: o.name + "|" + (m.name if m else "-")
+
+drop = rx("drop")
+pts = [o.matrix_world @ Vector(c) for o in objs if not any(drop and drop.search(tag(o, m)) for m in o.data.materials) or not cfg.get("boundsSkipDropped") for c in o.bound_box]
+lo = [min(p[i] for p in pts) for i in range(3)]
+hi = [max(p[i] for p in pts) for i in range(3)]
+ax = 0 if hi[0] - lo[0] > hi[1] - lo[1] else 1
+k = 4.45 / (hi[ax] - lo[ax])
+ctr = Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+# Nase nach -Y (wird in glTF zu +Z), links = +X
+turn = {(1, -1): 0, (1, 1): math.pi, (0, 1): -math.pi / 2, (0, -1): math.pi / 2}[(ax, cfg["front"])]
+norm = Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation(-ctr)
+for o in objs:
+    if o.data.users > 1:
+        o.data = o.data.copy()
+    o.data.transform(norm @ o.matrix_world)
+    if (norm @ o.matrix_world).determinant() < 0:
+        o.data.flip_normals()
+    o.parent = None
+    o.matrix_world = Matrix.Identity(4)
+
+# Winzige Bilder sind nur Farbflächen: als feste Farbe übernehmen
+for m in bpy.data.materials:
+    if not m.node_tree:
+        continue
+    for n in [n for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image and 0 < max(n.image.size) <= 16]:
+        px = list(n.image.pixels)
+        c = [sum(px[i::4]) / (len(px) // 4) for i in range(3)]
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        for o in n.outputs:
+            for l in list(o.links):
+                to = l.to_socket
+                m.node_tree.links.remove(l)
+                if to.type == "RGBA":
+                    to.default_value = (*lin, 1)
+        m.node_tree.nodes.remove(n)
+
+# ---------- Rollen ----------
+roles = [(re.compile(p), r) for p, r in cfg["roles"]]
+made = {}
+def role(m, o):
+    n = tag(o, m)
+    for p, r in roles:
+        if p.search(n):
+            if r == "keep":
+                break
+            if r not in made:
+                made[r] = bpy.data.materials.new(r)
+            return made[r]
+    if m and not m.name.startswith("k_"):
+        m.name = "k_" + m.name
+    return m
+
+# ---------- Teile bestimmen ----------
+wheels = {}
+def islands(me):
+    key, idx = {}, []
+    for i, v in enumerate(me.vertices):
+        idx.append(key.setdefault((round(v.co.x, 4), round(v.co.y, 4), round(v.co.z, 4)), i))
+    par = list(range(len(idx)))
+    def f(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    for p in me.polygons:
+        v = [f(idx[i]) for i in p.vertices]
+        for w in v[1:]:
+            par[f(w)] = f(v[0])
+    g = {}
+    for p in me.polygons:
+        g.setdefault((f(idx[p.vertices[0]]), p.material_index), []).append(p.index)
+    # Zusammenhang gilt über Materialgrenzen hinweg, deshalb Maße je Insel, nicht je Material
+    box = {}
+    for (r, _), ps in g.items():
+        b = box.setdefault(r, [9, -9, 9, -9, 9, -9])
+        for pi in ps:
+            for i in me.polygons[pi].vertices:
+                c = me.vertices[i].co
+                for a, v in enumerate((-c.y, c.x, c.z)):
+                    b[a * 2] = min(b[a * 2], v)
+                    b[a * 2 + 1] = max(b[a * 2 + 1], v)
+    return g, box
+
+doorR, doorB = rx("doorParts"), cfg.get("doorBox")
+hoodR, hoodB = rx("hoodParts"), cfg.get("hoodBox")
+trunkR, trunkB = rx("trunkParts"), cfg.get("trunkBox")
+bodyR, wheelR, brakeR, steerR = rx("bodyParts"), rx("wheelParts"), rx("brakeParts"), rx("steerParts")
+inside = lambda b, q: b[0] >= q[0] and b[1] <= q[1] and b[4] >= q[2] and b[5] <= q[3]
+WF, WR, WY = cfg["wheelF"], cfg["wheelR"], cfg["wheelL"]
+def place(n, b):
+    """-> Knotenname oder None (weglassen)"""
+    for p, t in cfg.get("splitParts", {}).items():
+        if re.search(p, n):
+            # Einzeln austauschbare oder bewegliche Teile; Würfel am Spiegel je einer
+            return (t + ("_a" if b[2] + b[3] < 0 else "_b")) if t == "dice" else t
+    mf, ml, mz = (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2
+    if wheelR and wheelR.search(n) and abs(ml) > WY - 0.28:
+        front = mf > 0
+        if ml < 0 or (front and cfg.get("frontFromRear")):
+            return None
+        ax_, c = ("f" if front else "r"), (WF if front else WR)
+        if brakeR and brakeR.search(n):
+            return "brake_" + ax_
+        off = math.hypot(mf - c, mz - cfg["wheelZ"])
+        if cfg.get("caliperByOffset") and off > 0.1:
+            return "brake_" + ax_
+        return "wheel_" + ax_
+    if steerR and steerR.search(n):
+        return "steer"
+    if bodyR and bodyR.search(n):
+        return "body"
+    side = "l" if ml > 0 else "r"
+    if doorR and doorR.search(n) or doorB and inside(b, doorB) and min(abs(b[2]), abs(b[3])) > doorB[4] and b[2] * b[3] > 0:
+        return "door_" + side
+    if hoodR and hoodR.search(n) or hoodB and inside(b, hoodB):
+        return "hood"
+    if trunkR and trunkR.search(n) or trunkB and inside(b, trunkB) and max(-b[2], b[3]) < trunkB[4]:
+        return "trunk"
+    return "body"
+
+nodes = {}
+for o in objs:
+    me = o.data
+    g, box = islands(me)
+    want = {}
+    for (r, mi), ps in g.items():
+        m = me.materials[mi] if me.materials else None
+        n = tag(o, m)
+        if drop and drop.search(n):
+            continue
+        b = box[r]
+        if any(inside(b, q) and b[2] >= q[4] and b[3] <= q[5] and (len(q) < 7 or re.search(q[6], n)) for q in cfg.get("dropBoxes", [])):
+            continue
+        at = place(n, b)
+        cut = cfg.get("doorCut")
+        if cut and at == "body" and re.search(cut[0], n):
+            # Leisten, die über die Tür hinaus durchlaufen: nur das Stück im Türfeld mitnehmen
+            rest = []
+            for pi in ps:
+                c = me.polygons[pi].center
+                if cut[1] < -c.y < cut[2] and cut[3] < c.z < cut[4] and abs(c.x) > cut[5]:
+                    want.setdefault(("door_" + ("l" if c.x > 0 else "r"), None), set()).add(pi)
+                else:
+                    rest.append(pi)
+            ps = rest
+        auto = None
+        if at and cfg.get("wheelAutoRoles") and at[:5] in ("wheel", "brake"):
+            # Ein einziges Material für das ganze Rad: Rolle aus der Form ableiten
+            h, w = b[5] - b[4], b[3] - b[2]
+            auto = "caliper" if at[0] == "b" else "tyre" if h > 0.65 else "disc" if h > 0.25 and w < 0.08 else "rim"
+        if at:
+            want.setdefault((at, auto), set()).update(ps)
+    for (at, auto), keep in want.items():
+        c = me.copy()
+        if len(keep) < len(me.polygons):
+            bm = bmesh.new()
+            bm.from_mesh(c)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in keep], context="FACES")
+            bm.to_mesh(c)
+            bm.free()
+        for i, m in enumerate(c.materials):
+            c.materials[i] = made.setdefault(auto, None) or made.__setitem__(auto, bpy.data.materials.new(auto)) or made[auto] if auto else role(m, o)
+        # ohne Textur braucht es keine UV, außer bei Rollen mit eigenem Muster
+        n = bpy.data.objects.new(at, c)
+        sc.collection.objects.link(n)
+        nodes.setdefault(at, []).append(n)
+for o in objs:
+    bpy.data.objects.remove(o, do_unlink=True)
+for o in [o for o in sc.objects if o.type != "MESH"]:
+    bpy.data.objects.remove(o, do_unlink=True)
+
+final = {}
+for at, l in nodes.items():
+    for n in l:
+        while len(n.data.uv_layers) > 1:
+            n.data.uv_layers.remove(n.data.uv_layers[-1])
+        if n.data.uv_layers:
+            n.data.uv_layers[0].name = "UVMap"
+        for a in [a.name for a in n.data.color_attributes]:
+            n.data.color_attributes.remove(n.data.color_attributes[a])
+    bpy.ops.object.select_all(action="DESELECT")
+    for n in l:
+        n.select_set(True)
+    bpy.context.view_layer.objects.active = l[0]
+    if len(l) > 1:
+        bpy.ops.object.join()
+    final[at] = bpy.context.view_layer.objects.active
+    final[at].name = at
+
+# ---------- Maßstab und Drehpunkte ----------
+s = cfg["length"] / 4.45
+def bb(o):
+    v = [x.co for x in o.data.vertices]
+    return [f(c[a] for c in v) for a in range(3) for f in (min, max)]
+info = {"length": cfg["length"], "pivots": {}, "wheels": {}}
+def axle(o, names=None):
+    """Drehachse und Mitte eines runden Teils: Achse = Richtung der kleinsten Streuung, Mitte aus dem Umriss quer dazu."""
+    me = o.data
+    ok = {i for i, m in enumerate(me.materials) if not names or m and m.name in names}
+    ps = [p for p in me.polygons if p.material_index in ok]
+    w = np.array([p.area for p in ps]); q = np.array([p.center for p in ps])
+    m = (q * w[:, None]).sum(0) / w.sum()
+    val, vec = np.linalg.eigh(((q - m) * w[:, None]).T @ (q - m) / w.sum())
+    ax = vec[:, 0]
+    pts = np.array([me.vertices[i].co for p in ps for i in p.vertices])
+    e = np.cross(ax, [0, 0, 1.0]); e /= np.linalg.norm(e)
+    g = np.cross(ax, e)
+    a, b, d = pts @ e, pts @ g, pts @ ax
+    th = np.linspace(0, math.pi, 90, endpoint=False)
+    # Stützbreiten in viele Richtungen, daraus die Mitte als Ausgleichslösung
+    hi_ = np.array([(a * math.cos(t) + b * math.sin(t)).max() for t in th]); lo_ = np.array([(a * math.cos(t) + b * math.sin(t)).min() for t in th])
+    (ca, cb), *_ = np.linalg.lstsq(np.stack([np.cos(th), np.sin(th)], 1), (hi_ + lo_) / 2, rcond=None)
+    rad = np.concatenate([hi_ - ca * np.cos(th) - cb * np.sin(th), -(lo_ - ca * np.cos(th) - cb * np.sin(th))])
+    dm = (d.min() + d.max()) / 2
+    return ax, e * ca + g * cb + ax * dm, rad, d.max() - d.min()
+hubs = {}
+for at, o in final.items():
+    if not at.startswith("wheel"):
+        continue
+    ax, ctr, rad, wid = axle(o, {"tyre"})
+    if ax[0] < 0:
+        ax = -ax
+    hubs[at[-1]] = {"p": Vector(ctr), "r": float(rad.mean()), "w": float(wid), "camber": math.atan2(ax[2], ax[0]), "turn": Vector(ax).rotation_difference(Vector((1, 0, 0))).to_matrix().to_4x4()}
+    print("RAD", cid, at, "Sturz %.2f° Vorspur %.2f° r %.4f Unrundheit %.4f" % (math.degrees(math.atan2(ax[2], ax[0])), math.degrees(math.atan2(ax[1], ax[0])), rad.mean(), rad.max() - rad.min()))
+for at, o in final.items():
+    p = Vector((0, 0, 0))
+    if at.startswith("wheel") or at.startswith("brake"):
+        w = hubs[at[-1]]
+        p = w["p"]
+        if at.startswith("wheel"):
+            o.data.transform(Matrix.Translation(p) @ w["turn"] @ Matrix.Translation(-p))
+            # Höhe der Nabe, bei der das schräge Rad den Boden berührt
+            c = abs(w["camber"])
+            info["wheels"][at[-1]] = {"x": round(p.x * s, 4), "z": round(-p.y * s, 4), "r": round(w["r"] * s, 4), "w": round(w["w"] * s, 4), "camber": round(w["camber"], 4),
+                                      "y": round((w["r"] * math.cos(c) + w["w"] * 0.4 * math.sin(c)) * s, 4), "was": round(p.z * s, 4)}
+    elif at == "steer":
+        ax, ctr, rad, _ = axle(o)
+        if ax[1] < 0:
+            ax = -ax  # zum Fahrer hin
+        p = Vector(ctr)
+        info["steer"] = [round(float(v), 4) for v in (ax[0], ax[2], -ax[1])]
+        print("LENKRAD", cid, info["steer"], "r %.3f" % rad.mean(), "Unrundheit %.3f" % (rad.max() - rad.min()))
+    elif at.startswith("door"):
+        sg = 1 if at.endswith("l") else -1
+        p = Vector((sg * (cfg.get("hingeL", 0.78)), -cfg["doorHinge"], 0.6))
+    elif at == "hood":
+        p = Vector((0, -cfg["hoodHinge"][0], cfg["hoodHinge"][1]))
+    elif at == "trunk":
+        p = Vector((0, -cfg["trunkHinge"][0], cfg["trunkHinge"][1]))
+    elif at.startswith("dice"):
+        b = bb(o)
+        p = Vector(((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2))
+    o.data.transform(Matrix.Scale(s, 4) @ Matrix.Translation(-p))
+    o.location = p * s if at[:5] not in ("wheel", "brake") else (0, 0, 0)
+    info["pivots"][at] = [round(p.x * s, 4), round(p.z * s, 4), round(-p.y * s, 4)]
+if "wheel_f" not in final:
+    w = info["wheels"]["r"]
+    info["wheels"]["f"] = {**w, "x": round(cfg["wheelL"] * s, 4), "z": round(WF * s, 4)}
+else:
+    info["wheels"]["f"].setdefault("x", cfg["wheelL"] * s)
+info["tris"] = sum(len(p.vertices) - 2 for o in final.values() for p in o.data.polygons)
+
+# ---------- Schriftzüge und Logos aus den Texturen nehmen ----------
+def wipe(img, jobs):
+    """jobs: [Art, x0, y0, x1, y1, ...], Anteile der Bildgröße von oben links.
+    fill = zwischen linkem und rechtem Rand verlaufen lassen, flat + Grauwert, copy + dx, dy, ink = helle Schrift auf Farbe + r, g, b"""
+    w, h = img.size
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)[::-1].copy()
+    for kind, x0, y0, x1, y1, *more in jobs:
+        a, b, c, d = int(x0 * w), int(y0 * h), min(w, int(x1 * w) + 1), min(h, int(y1 * h) + 1)
+        part = px[b:d, a:c]
+        if kind == "fill":
+            t = np.linspace(0, 1, c - a)[None, :, None]
+            part[:] = px[b:d, max(0, a - 1)][:, None] * (1 - t) + px[b:d, min(w - 1, c)][:, None] * t
+        elif kind == "flat":
+            part[..., :3] = more[0]
+        elif kind == "copy":
+            dx, dy = round(more[0] * w), round(more[1] * h)
+            part[:] = px[b + dy:d + dy, a + dx:c + dx].copy()
+        elif kind == "ink":
+            part[part[..., 1] > 0.12, :3] = more
+    img.pixels.foreach_set(px[::-1].ravel())
+    img.update()
+    img.pack()
+for pat, jobs in cfg.get("wipe", {}).items():
+    hit = {n.image for m in bpy.data.materials if m.node_tree and re.search(pat, m.name) for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image}
+    assert hit, "wipe ohne Treffer: " + pat
+    for img in hit:
+        wipe(img, jobs)
+
+for img in bpy.data.images:
+    if img.size[0] > 1024 or img.size[1] > 1024:
+        f = 1024 / max(img.size)
+        img.scale(max(1, int(img.size[0] * f)), max(1, int(img.size[1] * f)))
+
+def export(name, q, only=None):
+    for o in sc.objects:
+        o.select_set(only is None or o == only)
+    bpy.ops.export_scene.gltf(filepath=os.path.join(out, name), export_format="GLB", use_selection=True, export_yup=True, export_apply=True, export_animations=False,
+                              export_image_format="WEBP", export_image_quality=82, export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
+                              export_draco_position_quantization=q, export_draco_normal_quantization=10, export_draco_texcoord_quantization=12)
+export(cid + ".glb", 15)
+# Ein Rad einzeln, damit jede Felge auf jedes Auto passt
+rad = final.get("wheel_r") or final["wheel_f"]
+os.makedirs(os.path.join(out, "wheels"), exist_ok=True)
+export("wheels/" + cid + ".glb", 14, rad)
+low = cfg.get("low", 45000)
+ratio = min(1, low / info["tris"])
+for at, o in final.items():
+    n = sum(len(p.vertices) - 2 for p in o.data.polygons)
+    if n < 600:
+        continue
+    d = o.modifiers.new("d", "DECIMATE")
+    d.ratio = min(1, ratio * (1.35 if at in ("body", "hood", "door_l", "door_r") else 0.8))
+for img in bpy.data.images:
+    if max(img.size) > 256 and img.size[0]:
+        f = 256 / max(img.size)
+        img.scale(max(1, int(img.size[0] * f)), max(1, int(img.size[1] * f)))
+export(cid + "_low.glb", 13)
+export("wheels/" + cid + "_low.glb", 13, rad)
+json.dump(info, open(os.path.join(out, cid + ".json"), "w"), indent=1)
+print("OK", cid, info["tris"], json.dumps(info["wheels"]), sorted(final), "Materialien:", sorted({m.name for o in final.values() for m in o.data.materials if m}))

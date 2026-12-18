@@ -1,1 +1,93 @@
-# GiG-Drift
+# GIG-DRIFT
+
+Freies JDM-Driften im Browser, ohne Ziel und ohne Runden: allein mit Bots, Splitscreen für 2–4, online mit Lobby-Code. Einsteigen geht auch mitten in der Fahrt. In der Garage lassen sich die Autos drehen, heranzoomen, öffnen, von innen ansehen und anpassen: Felgen, Höhe, Sturz, Spur, Lack für alle, dazu Anbauteile, Unterboden, Blitzer und Kennzeichen für den S15.
+
+## Starten
+
+```powershell
+npm install
+npm start
+```
+
+Danach http://localhost:8095 öffnen (anderer Port: Umgebungsvariable `PORT`). Freunde im selben Netz nutzen die IP des Rechners, weiter weg braucht es einen gehosteten Server (siehe „Online stellen“). Über eine reine IP-Adresse ohne https läuft ein einfacherer Motorklang, weil Browser den Audio-Thread dort sperren.
+
+## Steuerung
+
+| | Solo / Online | Splitscreen Spieler 1 | Splitscreen Spieler 2 | Gamepad |
+|---|---|---|---|---|
+| Fahren | WASD oder Pfeile | WASD | Pfeile | Stick, RT / LT |
+| Handbremse | Leertaste | Leertaste | Strg rechts | A / RB |
+| Nitro | Shift | Shift links | Shift rechts | X / LB |
+| Kamera zentrieren | R | R | Num 3 | rechter Stick drücken |
+| Kamera wechseln | C | C | P | B |
+| Auto zurücksetzen | T | T | Rücktaste | Y |
+| Licht, Fernlicht | L, K | L, K | Num 9, Num − | Steuerkreuz unten |
+| Blinker links, rechts, beide | Q, E, X | Q, E, X | Num 4, 6, 8 | |
+| Blitzer | F | F | Num 7 | Steuerkreuz oben |
+| Unterboden, Hupe | N, G | N, G | Num ×, Num + | |
+| Pause | Esc | Esc | Esc | Start |
+
+Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
+
+**Driften:** in die Kurve lenken, Handbremse kurz antippen, sofort gegenlenken und mit Gas und Lenkung den Winkel halten. Wer nicht gegenlenkt, dreht sich. Zu viel Gegenlenken wirft das Auto in den Drift zur anderen Seite. Wer quer fährt, lädt Nitro.
+
+**Burnout:** Gas und Bremse zugleich halten. Mit Lenkung schwenkt das Heck um die Vorderräder.
+
+**Kamera:** rechte Maustaste halten und ziehen, mit dem Mausrad zoomen. Beim Weiterfahren kehrt sie von selbst zurück, `R` zentriert sofort. `C` wechselt zwischen Nah, Weit, Haube und Cockpit. Am Gamepad übernimmt der rechte Stick.
+
+## Aufbau
+
+| Pfad | Inhalt |
+|---|---|
+| `public/shared/drift-physics.js` | Fahrphysik und Strecken, läuft in Browser und Node |
+| `public/shared/drift-game.js` | Regeln, Bots, Punkte (Format der GiG-Spiele) |
+| `public/shared/drift-tune.js` | Was sich am Auto einstellen lässt, geprüft in Browser und Server |
+| `server.js` | Lobby und rechnender Server (60 Takte/s, 20 Zustände/s) |
+| `public/js/race.js` | Fahrt: Welt, Autos, Kameras, Anzeige, Ton |
+| `public/js/session.js` | Lokale und Online-Sitzung mit Vorhersage |
+| `public/js/main.js` | Menü der eigenständigen Version |
+| `public/js/garage.js` | Garage: Kamera, Klappen, Innenraum, Autowechsel, Vorschaubilder |
+| `public/js/tuning.js` | Bedienelemente fürs Anpassen |
+| `public/js/options.js` | Einstellungen mit Standardwerten, Quellenangaben |
+| `public/js/car.js`, `dice.js`, `decals.js` | Auto samt Tuning, Würfel am Spiegel, gezeichnete Texturen |
+| `public/js/motor-worklet.js`, `motors.js` | Motor- und Reifenklang, Motordaten je Auto |
+| `public/js/engine-audio.js` | Tonsystem und einfacher Ersatzklang |
+| `public/js/yard.js`, `world.js` | Hafenplatz, Neon Bay und Pass |
+| `public/js/cones.js` | Umfahrbare Pylonen |
+| `public/js/music.js` | Menümusik, live erzeugt |
+| `public/models/` | Autos und Quellen ([CREDITS.md](public/models/CREDITS.md)) |
+| `blender/` | Skript, das geladene Modelle aufbereitet |
+| `tests/` | `npm test`; `node tests/mate.js CODE` schickt einen zweiten Fahrer in eine Lobby |
+
+Start ohne Menü: `/?start=solo&track=yard&bots=5&level=1`
+
+## Online stellen (Render)
+
+Der Ordner `gig-drift` ist ein eigenes Repo. New, Web Service, Repo wählen und eintragen:
+
+| Feld | Wert |
+|---|---|
+| Name | `gig-drift` |
+| Language | `Node` |
+| Region | Frankfurt |
+| Root Directory | leer |
+| Build Command | `npm ci --omit=dev` |
+| Start Command | `npm start` |
+| Compute | Free |
+| Advanced, Health Check Path | `/health` |
+
+Umgebungsvariablen sind nicht nötig, `PORT` setzt Render selbst. `render.yaml` enthält dieselben Werte für den Weg über Blueprints. Lobbys liegen nur im Speicher: bei Neustart oder Schlaf sind sie weg.
+
+## Auto hinzufügen
+
+1. Modell als `.glb` laden, Lizenz prüfen und in `public/models/CREDITS.md` eintragen.
+2. In `blender/cars.json` einen Eintrag anlegen: welche Materialien Lack, Glas, Reifen sind und welche Objekte zu Türen, Haube und Rädern gehören.
+3. Aufbereiten, das schreibt `<id>.glb`, `<id>_low.glb` und `<id>.json`:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python blender/prepare_car.py -- <id> <quelle.glb> public/models
+```
+
+4. `CARS` in `drift-physics.js` ergänzen, dazu `DEFAULT` und `LAMPS` in `car.js`, `EYES` in `car.js`, der Motor in `motors.js`, Eintrag in `WHEELS` in `drift-tune.js`.
+
+Übernahme in GiG Games: siehe [INTEGRATION.md](INTEGRATION.md).
