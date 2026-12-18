@@ -1,7 +1,7 @@
 /* Die Fahrt: verbindet Sitzung, Welt, Autos, Effekte, Kameras, Anzeige und Ton.
    Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
 import * as THREE from "three";
-import { buildWorld, makeEnv, MOODS } from "./world.js";
+import { buildWorld, makeRaceEnv, MOODS } from "./world.js";
 import { Car, loadCar, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
 import { Cones } from "./cones.js";
@@ -117,13 +117,13 @@ export class Race {
     this.t = 0;
     this.ready = false;
   }
-  // Eigene Autos in voller Auflösung, alle anderen in der leichten Fassung
+  // Wie in der Garage: ab Mittel sehen alle lokalen Fahrer das volle Modell.
   model(e) {
-    const low = !(this.hi && this.session.humans.includes(e.id));
+    const low = this.gfx.q < 1 || !this.session.humans.includes(e.id);
     return Promise.all([loadCar(e.look.car, low, this.base), loadKit(e.look, low, this.base).catch(() => {})]).then(([m]) => m);
   }
   add(e, model) {
-    const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base);
+    const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base, me ? this.env.vehicle?.texture : null);
     car.strobes = this.opt?.strobes !== false;
     car.entry = e;
     this.scene.add(car.group);
@@ -167,7 +167,6 @@ export class Race {
   }
   async load() {
     const S = this.session, q = this.gfx.q, n = S.humans.length, r = this.gfx.renderer;
-    this.hi = q > 1 && n < 3;
     await S.first;
     // Alle Modelle vorab, damit beim Losfahren nichts nachlädt
     let got = 0;
@@ -177,8 +176,8 @@ export class Race {
     const scene = (this.scene = new THREE.Scene()), mood = S.track.def.mood;
     r.toneMappingExposure = MOODS[mood].exposure;
     this.world = buildWorld(scene, S.track, P, q);
-    this.env = makeEnv(r, mood);
-    scene.environment = this.env;
+    this.env = makeRaceEnv(r, mood, q);
+    scene.environment = this.env.background.texture;
     scene.environmentIntensity = MOODS[mood].envI;
     this.onload?.(0.78);
     await pause();
@@ -195,7 +194,7 @@ export class Race {
       const hud = new Hud(box, S, id, { small: n > 1, name: n > 1 ? S.roster.find((e) => e.id === id).name : "", best: i ? 0 : this.best, help: this.help, opt: this.opt });
       hud.onbest = (v) => (audio.playUi("lap"), i === 0 && this.onbest?.(v));
       return {
-        id, cam, hud, box, rect, scene, camera: cam.camera, li: LIGHT.head,
+        id, cam, hud, box, rect, scene, minScale: q > 0 ? 0.8 : 0.5, camera: cam.camera, li: LIGHT.head,
         before: () => {
           const s = S.cars.get(id), y = this.ground(s).y;
           this.world.follow(s.x, y, s.z);
@@ -357,7 +356,8 @@ export class Race {
     this.fx?.dispose();
     this.cones?.dispose();
     this.world?.dispose();
-    this.env?.dispose();
+    this.env?.vehicle?.dispose();
+    this.env?.background.dispose();
     this.session.dispose();
   }
 }

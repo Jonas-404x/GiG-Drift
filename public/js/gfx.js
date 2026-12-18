@@ -45,7 +45,7 @@ export class Gfx {
     this.q = next;
     this.scale = 1;
     this.capped = false;
-    this.trial = 0;
+    this.trial = this.sum = this.num = this.headroom = 0;
     this.renderer.shadowMap.enabled = this.q > 0 && this.opt.shadows;
     if (rebuild) this.build(); else this.resize();
   }
@@ -125,6 +125,18 @@ export class Gfx {
   /* Automatik: senkt bei niedriger Bildrate die Auflösung. Bringt das nichts (etwa weil der Browser
      selbst auf 30 Bilder begrenzt), geht es zurück auf die volle Auflösung. */
   adapt(dt) {
+    // Die Auflösung einer ausgelasteten Szene nie in die nächste übernehmen.
+    const view = this.views[0];
+    if (this.activeScene !== view?.scene) {
+      this.activeScene = view?.scene;
+      this.trial = this.sum = this.num = this.headroom = 0;
+      this.capped = false;
+      this.hold = 1.5;
+      if (this.scale !== 1) {
+        this.scale = 1;
+        this.resize();
+      }
+    }
     // Ladepausen zählen nicht als langsame Bilder
     if (dt > 0.09 || !this.views.length) this.hold = 1.5;
     if ((this.hold = (this.hold || 0) - dt) > 0 || !this.auto || document.hidden) return (this.sum = this.num = 0);
@@ -139,10 +151,20 @@ export class Gfx {
       this.scale = this.from;
       return this.resize();
     }
-    if (avg > 1 / 46 && this.scale > 0.5 && !this.capped) {
+    // Bei stabiler Bildrate in kleinen Schritten zur gewählten Auflösung zurück.
+    this.headroom = avg < 1 / 57 ? (this.headroom || 0) + 1 : 0;
+    if (this.headroom >= 3 && this.scale < 1) {
+      this.scale = Math.min(1, this.scale + 0.08);
+      this.headroom = 0;
+      this.hold = 0.6;
+      this.capped = false;
+      return this.resize();
+    }
+    const floor = view?.minScale ?? 0.5;
+    if (avg > 1 / 46 && this.scale > floor && !this.capped) {
       if (!before) this.from = this.scale;
       this.trial = avg;
-      this.scale = Math.max(0.5, this.scale - 0.16);
+      this.scale = Math.max(floor, this.scale - 0.16);
       this.hold = 0.3;
       this.resize();
     }

@@ -178,6 +178,8 @@ function prepare(gltf, info, id, low) {
     const inv = root.matrixWorld.clone().invert();
     root.traverse((m) => {
       if (!m.isMesh) return;
+      if (!low) for (const tex of [m.material.map, m.material.normalMap, m.material.emissiveMap])
+        if (tex) tex.anisotropy = 4;
       const mat = m.material, name = mat.name.replace(/\.\d+$/, ""), g = m.geometry;
       if (m !== root) g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
       if (name === "paint" || name === "rim" || C[name]) return parts.push([name, g]);
@@ -307,7 +309,7 @@ function extraMats() {
 
 export const BAY_FLASH = 0.7;
 export class Car {
-  constructor(model, look, q = 2, base = "models/") {
+  constructor(model, look, q = 2, base = "models/", reflection = null) {
     const C = common();
     this.model = model;
     this.base = base;
@@ -321,6 +323,15 @@ export class Car {
       paint: q > 0 ? new THREE.MeshPhysicalMaterial({ roughness: 0.36, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ roughness: 0.22, metalness: 0.25, side: THREE.DoubleSide }),
       rim: new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.95, side: THREE.DoubleSide }),
     };
+    if (reflection) {
+      // Lokale Instanzen, damit die Garage und andere Fahrzeuge unverändert bleiben.
+      for (const role of ["glass", "chrome", "mirror"]) this.mats[role] = C[role].clone();
+      for (const role of ["paint","rim","glass","chrome","mirror"]) this.mats[role].envMap = reflection;
+      this.mats.paint.envMapIntensity = .92;
+      this.mats.paint.roughness = .30;
+      this.mats.paint.clearcoatRoughness = .055;
+      this.mats.glass.envMapIntensity = .78;
+    }
     this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uFlashR: { value: new THREE.Color(0) } };
     const own = (m) => {
       if (m.userData.lamp === undefined) return m;

@@ -90,6 +90,12 @@ export function skyTexture(mood) {
 }
 /* Spiegelumgebung fürs Autolack: Himmel plus helle Leuchtbänder, damit Formen Glanzlinien bekommen */
 export function makeEnv(renderer, mood, studio = false) {
+  return bakeReflections(renderer,mood,studio,false).background.texture;
+}
+export function makeRaceEnv(renderer,mood,quality) {
+  return bakeReflections(renderer,mood,false,quality>0);
+}
+function bakeReflections(renderer,mood,studio,cars) {
   const s = new THREE.Scene(), pm = new THREE.PMREMGenerator(renderer);
   const add = (geo, color, k, p, look = true) => {
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), side: THREE.DoubleSide }));
@@ -113,10 +119,30 @@ export function makeEnv(renderer, mood, studio = false) {
     add(new THREE.PlaneGeometry(9, 2.2), 0xc7d4ff, 3, [-2, 3.5, -14]);
   } else add(new THREE.SphereGeometry(1.5, 12, 8), 0xffd9a0, 30, [9, 3.2, 10], false);
   add(new THREE.CircleGeometry(40, 24).rotateX(Math.PI / 2), studio ? 0x0c0c10 : MOODS[mood].ground, studio ? 1 : 0.8, [0, -1.2, 0], false);
-  const t = pm.fromScene(s, 0.015).texture;
+  // Zwei vorgefilterte Spiegelbilder aus demselben Himmel. Die Konturlichter
+  // erscheinen nur im Lack, Glas und Metall, nie auf der Strecke selbst.
+  const background = pm.fromScene(s, 0.015);
+  let vehicle = null;
+  if (cars) {
+    const night = mood === "city";
+    const warm = night ? 0xff81ad : 0xffd0a6, cool = night ? 0x7ae2ff : 0xd4e5ff;
+    // Schattenkante gegenüber dem Himmel. Unterbricht die Reflexion beim Einlenken.
+    for (let i=0; i<24; i++) {
+      const a=i*TAU/24, height=2.2+1.6*Math.cos(5*a)+.48*Math.sin(9*a);
+      if (i%6===3) continue;
+      add(new THREE.BoxGeometry(3.1,height,2.4), night?0x171628:0x313442, 1,
+        [Math.sin(a)*11,height/2-.35,Math.cos(a)*11],false);
+    }
+    add(new THREE.PlaneGeometry(1.45,22),0xfff9ee,night?1.8:3.1,[2.8,10,1]);
+    add(new THREE.PlaneGeometry(13,.88),warm,night?2.7:3.5,[8,3,-4]);
+    add(new THREE.PlaneGeometry(15,1.3),cool,night?2.3:3.25,[-8,4,2]);
+    add(new THREE.PlaneGeometry(9,.62),cool,2.5,[-1,2.8,-8]);
+    vehicle=pm.fromScene(s,0.008);
+  }
   pm.dispose();
   sky?.dispose();
-  return t;
+  for(const m of s.children){m.geometry.dispose();m.material.dispose()}
+  return {background,vehicle};
 }
 
 /* ---------- Höhe ---------- */
