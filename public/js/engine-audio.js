@@ -87,7 +87,7 @@ export class AudioSystem {
       // Höhenbremse: alles über ~4 kHz sanft absenken, über 9 kHz weg → nichts sticht in den Ohren
       const shelf = c.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 5000; shelf.gain.value = -4;
       const top = c.createBiquadFilter(); top.type = 'lowpass'; top.frequency.value = 12500; top.Q.value = 0.5;
-      this.master.connect(shelf).connect(top).connect(comp).connect(c.destination);
+      this.master.connect(shelf).connect(top).connect(comp).connect(this.veil = c.createGain()).connect(c.destination);
       // Raum: kurzer, dumpfer Nachhall von Asphalt und Wänden
       const ir = c.createBuffer(2, c.sampleRate * 0.8, c.sampleRate);
       for (let k = 0; k < 2; k++) {
@@ -118,6 +118,12 @@ export class AudioSystem {
   setMasterVolume(v) {
     if (!this._ctx) return;
     this.master.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), this._ctx.currentTime, 0.05);
+  }
+  /** Alles weich aus- und einblenden, unabhängig von der eingestellten Lautstärke */
+  fade(v, time = 0.4) {
+    if (!this._ctx) return;
+    const g = this.veil.gain, t = this._ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + time);
   }
   suspend() { if (this._ctx) this._ctx.suspend(); }
   resume() { if (this._ctx) this._ctx.resume(); }

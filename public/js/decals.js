@@ -108,25 +108,3 @@ export const titanTex = once(() => canvasTex(64, 512, (g, w, h) => {
   g.fillStyle = l;
   g.fillRect(0, 0, w, h);
 }));
-export const glowTex = once(() => canvasTex(256, 448, (g, w, h) => {
-  g.filter = "blur(26px)";
-  g.strokeStyle = "rgba(255,255,255,.95)";
-  g.lineWidth = 34;
-  g.beginPath();
-  g.roundRect(66, 70, w - 132, h - 140, 26);
-  g.stroke();
-  g.fillStyle = "rgba(255,255,255,.35)";
-  g.fill();
-  // Zum Rand hin ganz auslaufen lassen, sonst sieht man die Fläche als Rechteck
-  g.filter = "none";
-  g.globalCompositeOperation = "destination-in";
-  for (const [x, y, n] of [[w, 0, w], [0, h, h]]) {
-    const l = g.createLinearGradient(0, 0, x, y);
-    for (let i = 0; i <= 16; i++) {
-      const d = Math.min(i, 16 - i) / 16, e = Math.min(1, (d * n) / 84);
-      l.addColorStop(i / 16, `rgba(0,0,0,${e * e * (3 - 2 * e)})`);
-    }
-    g.fillStyle = l;
-    g.fillRect(0, 0, w, h);
-  }
-}));

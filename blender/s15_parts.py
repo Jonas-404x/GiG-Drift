@@ -4,6 +4,7 @@ Aufruf: blender -b --factory-startup --python blender/s15_parts.py -- public/mod
 Alle Konturen werden am Blech abgetastet, nicht geraten. Knotenname = Teil, Materialname = Rolle:
 part (Wagenfarbe, Carbon oder Schwarz), metal, titan, soot, led_l, led_r, strap, banner. Koordinaten wie im Spiel: l = links, f = vorn, z = oben."""
 import bpy, bmesh, math, sys
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -91,6 +92,12 @@ class Mesh:
             d = (Vector(path[min(i + 1, len(path) - 1)]) - Vector(path[max(i - 1, 0)])).normalized()
             a = d.cross(Vector((0, 0, 1)) if abs(d.z) < 0.9 else Vector((1, 0, 0))).normalized()
             b = d.cross(a)
+            # Kehrt das Rohr um (nach innen gestülpter Rand), laufen die Ringe trotzdem gleich herum weiter
+            if i and a.dot(last) < 0:
+                a = -a
+            if i and b.dot(lastb) < 0:
+                b = -b
+            last, lastb = a, b
             q = r[i] if isinstance(r, (list, tuple)) else r
             rows.append([p + (a * math.cos(t) + b * math.sin(t)) * q for t in (j * math.tau / n for j in range(n))])
         s.grid(rows, m, True, caps, uv)
@@ -317,8 +324,13 @@ duck.grid(rows, "part")
 def tip(m, l, z, r, f0, f1, dz, mt):
     p0, p1 = Vector((l, f0, z)), Vector((l, f1, z + dz))
     n = 14
-    m.tube([p0.lerp(p1, k / n) for k in range(n + 1)] + [p1 + Vector((0, 0.002, 0)), p1 + Vector((0, 0.03, 0))], [r] * (n + 1) + [r - 0.006, r - 0.007], mt, 36, False, lambda i, j: (j / 36, min(1, i / n)))
-    m.tube([p1 + Vector((0, 0.028, 0)), p1 + Vector((0, 0.16, -dz * 0.3))], r - 0.0065, "soot", 36, True)
+    m.tube([p0.lerp(p1, k / n) for k in range(n + 1)] + [p1 + Vector((0, 0.002, 0)), p1 + Vector((0, 0.03, 0))], [r] * (n + 1) + [r - 0.004, r - 0.005], mt, 36, False, lambda i, j: (j / 36, min(1, i / n)))
+    # Innen hohl: Rohrwand bis weit nach vorn, erst ganz hinten im Dunkeln ein Abschluss
+    deep = min(0.4, (f0 - f1) - 0.04)
+    q = lambda t: p1.lerp(p0, t / (f0 - f1))
+    m.tube([q(0.028), q(0.09)], r - 0.005, "metal", 36, False)
+    m.tube([q(0.09), q(deep)], r - 0.005, "soot", 36, False)
+    m.tube([q(deep), q(deep + 0.004)], r - 0.0045, "soot", 36, True)
 twin = Mesh("exhaust_twin")
 for l in (0.335, 0.465):
     tip(twin, l, 0.15, 0.052, -1.80, -2.235, 0.012, "titan")
@@ -342,20 +354,47 @@ tow.grid(rows, "strap", True, False)
 tow.tube([(p.x, p.y + 0.02, p.z), (p.x, p.y + 0.045, p.z)], 0.013, "strap", 14)
 
 ban = Mesh("banner")
-n, m_ = 40, 8
-def wind(l, z):
+# Streifen folgt der Scheibe: oben der Glaskante samt runder Ecken, seitlich den A-Säulen.
+# Kanten und Wölbung kommen aus Ausgleichskurven durch die Messpunkte, deshalb gibt es keine Zacken.
+def pane(l, z):
     h = cast(V(l, 3, z), Vector((0, 1, 0)), GLASS)
-    return h
-ztop = max(z for z in [0.9 + k * 0.004 for k in range(60)] if (h := wind(0, z)) and h.y > -0.3)
+    return h if h and -0.1 < h.y < 1.2 else None
+def clean_fit(A, b):
+    """Kleinste Quadrate, Ausreißer fliegen in drei Durchgängen raus"""
+    A, b = np.array(A), np.array(b)
+    ok = np.ones(len(b), bool)
+    for _ in range(3):
+        c = np.linalg.lstsq(A[ok], b[ok], rcond=None)[0]
+        e = np.abs(A @ c - b)
+        ok = e < max(0.002, 2.5 * np.median(e[ok]))
+    return c, float(e[ok].max())
+tops = [(l, max((z for z in (0.95 + k * 0.001 for k in range(160)) if pane(l, z)), default=None)) for l in (k * 0.01 for k in range(-45, 46))]
+tops = [t for t in tops if t[1]]
+ct, _ = clean_fit([[1, l * l] for l, _ in tops], [z for _, z in tops])
+side_ = [(z, max(l for l in (k * 0.002 for k in range(200, 360)) if pane(l, z) and pane(-l, z))) for z in (0.90 + k * 0.005 for k in range(28))]
+cs, _ = clean_fit([[1, z] for z, _ in side_], [l for _, l in side_])
+area = [(l, z, pane(l, z)) for l in (k * 0.02 for k in range(-27, 28)) for z in (0.94 + j * 0.01 for j in range(14))]
+area = [(l, z, h.y) for l, z, h in area if h]
+bow = lambda l, z: [1, z, z * z, l * l, l * l * z, l ** 4]
+cy, off = clean_fit([bow(l, z) for l, z, _ in area], [y for *_, y in area])
+print("STREIFEN oben", ct, "seitlich", cs, "Abweichung %.4f" % off)
+edge_l = lambda z: cs[0] + cs[1] * z - 0.012
+edge_z = lambda l: ct[0] + ct[1] * l * l - 0.008
+n, m_, TALL, RC = 96, 10, 0.098, 0.05
 rows = []
 for i in range(n + 1):
-    l = lerp(-0.56, 0.56, i / n)
+    u = -1 + 2 * i / n
     r = []
-    zt = max([z for z in [ztop - 0.1 + k * 0.003 for k in range(40)] if (h := wind(l, z)) and h.y > -0.3] or [ztop])
     for j in range(m_ + 1):
-        z = zt - 0.006 - 0.088 * j / m_
-        h = wind(l, z)
-        r.append((l, h.y + 0.004, z + 0.003) if h else r[-1] if r else (l, 0.0, z))
+        l = u * 0.57
+        for _ in range(6):
+            z = edge_z(l) - TALL * j / m_
+            l = u * edge_l(z)
+        # Runde obere Ecken wie beim Glas
+        d = edge_l(z) - abs(l)
+        if d < RC:
+            z = min(z, edge_z(l) - RC + math.sqrt(max(0, RC * RC - (RC - d) ** 2)))
+        r.append((l, float(np.dot(cy, bow(l, z))) + min(off, 0.004) + 0.0025, z + 0.001))
     rows.append(r)
 ban.grid(rows, "banner", False, False, lambda i, j: (1 - i / n, 1 - j / m_))
 

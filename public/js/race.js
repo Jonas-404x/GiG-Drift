@@ -2,7 +2,7 @@
    Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
 import * as THREE from "three";
 import { buildWorld, makeEnv, MOODS } from "./world.js";
-import { Car, loadCar, loadKit, EYES } from "./car.js";
+import { Car, loadCar, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
 import { Cones } from "./cones.js";
 import { Effects } from "./fx.js";
@@ -107,7 +107,7 @@ class ChaseCam {
 }
 
 export class Race {
-  /* opts: gfx, root (Element für die Anzeige), session, input, devices{id:device}, camera, base, best, help, onbest(v), oncamera(m), onload(0…1), opt (Einstellungen, siehe options.js) */
+  /* opts: gfx, root (Element für die Anzeige), session, input, devices{id:device}, camera, base, best, help, onbest(v), oncamera(m), onload(0…1), onhold(), opt (Einstellungen, siehe options.js) */
   constructor(opts) {
     Object.assign(this, opts);
     this.cars = new Map();
@@ -135,7 +135,7 @@ export class Race {
       car.group.add(l, l.target);
       l.userData.full = l.intensity;
       car.spot = l;
-      if (this.gfx.q > 0 && ["bay", "all"].includes(e.look.strobe)) {
+      if (this.gfx.q > 0 && hasStrobe(e.look, "bay")) {
         car.bay = new THREE.PointLight(0xffffff, 0, 3.4, 1.5);
         car.bay.position.set(0, 0.86, 1.2);
         car.body.add(car.bay);
@@ -223,6 +223,11 @@ export class Race {
   }
   ground(s) {
     const n = P.nearest(this.session.track, s.x, s.z, s.ti), H = this.world.H;
+    if (H.xz) {
+      // Offene Karte mit Höhen: unter Vorder- und Hinterachse messen
+      const sh = Math.sin(s.heading) * 1.3, ch = Math.cos(s.heading) * 1.3, f = H.xz(s.x + sh, s.z + ch), r = H.xz(s.x - sh, s.z - ch);
+      return { y: (f + r) / 2, slope: (f - r) / 2.6, angle: s.heading, side: n.side };
+    }
     return { y: H.road(n.at), slope: H.slope(n.at), angle: n.angle, side: n.side };
   }
   sound(id, s, c, dt, dist) {
@@ -247,15 +252,15 @@ export class Race {
       return void this.sounds.delete(id);
     }
     e.cs.setVolume(me ? (S.humans.length > 1 ? 0.65 : 1) : clamp(1 - dist / 55, 0, 1) ** 2 * 0.5);
-    const car = this.cars.get(id), view = me && S.humans.length < 2 ? this.views[0] : null, li = s.li ?? 1, idle = MOTORS[car.entry.look.car]?.idle || 950;
+    const car = this.cars.get(id), view = me && S.humans.length < 2 ? this.views[0] : null, li = s.li ?? 1, M = MOTORS[car.entry.look.car] || MOTORS.s15, { idle } = M, red = P.CARS[s.car].redline;
     e.cs.horn(li & LIGHT.horn && (me || dist < 60));
     if (me && car.ticked) e.cs.relay(car.wasLit);
     e.cs.update({
       // Die Physik dreht im Stand etwas höher als ein echter Leerlauf: unten auf die echte Drehzahl ziehen
-      rpm: s.rpm < 2000 ? idle + (Math.max(0, s.rpm - 1350) / 650) * (2000 - idle) : s.rpm, idleRpm: 950, maxRpm: 7600, throttle: thr, speed: s.speed,
+      rpm: s.rpm < 2000 ? idle + (Math.max(0, s.rpm - 1350) / 650) * (2000 - idle) : s.rpm, idleRpm: idle, maxRpm: red, throttle: thr, speed: s.speed,
       slip: clamp((Math.abs(s.slip) - 0.1) * 1.7 * Math.min(1, s.speed / 9) + (s.speed < 8 && s.wheel > 8 ? 0.8 : 0), 0, 1),
       burn: s.speed < 8 && s.wheel > 8 ? Math.min(1, (s.wheel - s.speed) / 14) : 0, inside: view?.cam.mode === 3,
-      surface: s.off > 0.5 ? 2 : 0, impact: s.hit * 2, shift: s.shiftAt !== e.shift, limiter: s.rpm > 7500, scrape: s.hit > 0.2 ? Math.min(1, s.speed / 25) : 0,
+      surface: s.off > 0.5 ? 2 : 0, impact: s.hit * 2, shift: s.shiftAt !== e.shift, limiter: s.rpm > red * 0.987, scrape: s.hit > 0.2 ? Math.min(1, s.speed / 25) : 0,
     }, dt);
     e.shift = s.shiftAt;
   }
@@ -299,13 +304,13 @@ export class Race {
       s.side = g.side;
       // Eigene Schalter sofort zeigen, nicht erst nach der Antwort des Servers
       const own = this.views.find((v) => v.id === id);
-      if (own) s.li = own.li;
+      if (own) (s.li = own.li), (car.seen = own.cam.mode === 3), (car.hand = !!controls[id]?.drift);
       car.update(s, dt, g);
       list.push({ id, s, g, car, look: car.entry.look, c: controls[id] || { throttle: s.brake > 0.1 ? -s.brake : s.ax > 0.6 ? 1 : 0.3 } });
     }
     if (!first)
       for (const { id, s, c, car } of list) {
-        this.fx.car(car, s, dt, (x, z) => H.road(P.nearest(S.track, x, z, s.ti).at), Math.max(0, c.throttle), now);
+        this.fx.car(car, s, dt, H.xz || ((x, z) => H.road(P.nearest(S.track, x, z, s.ti).at)), Math.max(0, c.throttle), now);
         this.sound(id, s, c, dt, Math.min(...S.humans.map((h) => Math.hypot(S.cars.get(h).x - s.x, S.cars.get(h).z - s.z))));
       }
     this.fx.update(dt);
@@ -328,9 +333,19 @@ export class Race {
     }
     for (const c of this.cars.values()) c.strobes = opt.strobes;
   }
+  /* Anhalten und weiterfahren: die Zeit läuft weich aus und wieder an */
+  hold(on) {
+    this.held = on;
+    if (!on) this.session.paused = false;
+  }
   frame(dt) {
     if (!this.ready) return;
-    this.step(dt);
+    this.pace = clamp((this.pace ?? 1) + (this.held ? -dt / 0.75 : dt / 0.6), 0, 1);
+    if (this.held && !this.pace && !this.session.paused) {
+      this.session.paused = true;
+      this.onhold?.();
+    }
+    this.step(dt * smooth(0, 1, this.pace));
     this.gfx.render(dt);
   }
   dispose() {

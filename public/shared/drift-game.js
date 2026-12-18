@@ -9,6 +9,8 @@
   const { clamp, wrap } = P;
   const MAX = 8;
   const isBot = (id) => id.startsWith("bot:");
+  const BOT_CARS = ["sx180", "ae86", "rx7", "r34", "m3", "lp770", "s15"];
+  const carOf = (id, look) => (P.CARS[look?.car] ? look.car : isBot(id) ? BOT_CARS[(Number(id.slice(4)) - 1) % BOT_CARS.length] : "s15");
   const BOTS = ["Takumi", "Hiro", "Ryo", "Kenta", "Aoi", "Mika", "Shun"];
   const NO_INPUT = { axis: 0, throttle: 0, drift: false, tilt: 0, seq: 0 };
   const tracks = new Map();
@@ -70,8 +72,8 @@
     return out(-err * 3 - wrap(to - p.heading) * 0.8, fast > 1.5 ? -0.9 : fast > 0 ? 0.1 : 1);
   }
 
-  function driver(g, slot, now) {
-    return Object.assign(P.spawn(g.track, slot), {
+  function driver(g, slot, now, car) {
+    return Object.assign(P.spawn(g.track, slot, car), {
       slot,
       resetAt: -1e5,
       resetUntil: now,
@@ -137,6 +139,7 @@
     description: "Freies Driften mit echten JDM-Autos. Heck anreißen, gegenlenken, Winkel halten.",
     controls: "W A S D oder Pfeile · Leertaste Handbremse · Shift Nitro · W+S Burnout · R Kamera · T zurücksetzen",
     BOTS,
+    BOT_CARS,
     MAX,
     isBot,
     botControls,
@@ -147,11 +150,11 @@
         bots = Math.min(num(s.bots, 0, 7, 0), MAX - ids.length),
         g = { track: trackOf(s.track), level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, looks: options.looks || {}, startsAt, players: {} };
       const all = [...ids, ...Array.from({ length: bots }, (_, i) => "bot:" + (i + 1))];
-      all.forEach((id, i) => (g.players[id] = driver(g, i, startsAt)));
+      all.forEach((id, i) => (g.players[id] = driver(g, i, startsAt, carOf(id, g.looks[id]))));
       return g;
     },
     /* Mitten in der Session dazukommen: freier Platz, kurz ohne Berührung. Ist alles voll, geht ein Bot. */
-    join(g, id, now) {
+    join(g, id, now, look) {
       if (g.players[id]) return true;
       const ids = Object.keys(g.players);
       if (ids.length >= MAX) {
@@ -162,7 +165,7 @@
       const used = new Set(Object.values(g.players).map((p) => p.slot));
       let slot = 0;
       while (used.has(slot)) slot++;
-      g.players[id] = driver(g, slot, now + 3000);
+      g.players[id] = driver(g, slot, now + 3000, carOf(id, look));
       return true;
     },
     leave(g, id) {
@@ -178,7 +181,8 @@
         return true;
       }
       if (!p || input.action !== "reset" || now < g.startsAt || now - p.resetAt < 1500) return false;
-      const q = g.track.pts[p.ti];
+      // Auf offenen Karten bleibt man, wo man ist, gerade zur nächsten Himmelsrichtung; sonst zurück auf die Strecke
+      const q = g.track.lot ? { x: p.x, z: p.z, angle: Math.round(p.heading / (Math.PI / 2)) * (Math.PI / 2) } : g.track.pts[p.ti];
       Object.assign(p, {
         x: q.x, z: q.z, heading: q.angle, vx: 0, vz: 0, yaw: 0, steer: 0, wheel: 0, gear: 1, ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, loose: 0,
         resetAt: now, resetUntil: now + 1500, stuck: 0, reverseFor: 0, bot: undefined,
@@ -220,7 +224,7 @@
         r4 = (v) => Math.round(v * 1e4) / 1e4;
       for (const [id, p] of Object.entries(g.players))
         players[id] = {
-          x: r4(p.x), z: r4(p.z), heading: r4(p.heading), vx: r4(p.vx), vz: r4(p.vz), yaw: r4(p.yaw), steer: r4(p.steer), wheel: r2(p.wheel),
+          car: p.car, x: r4(p.x), z: r4(p.z), heading: r4(p.heading), vx: r4(p.vx), vz: r4(p.vz), yaw: r4(p.yaw), steer: r4(p.steer), wheel: r2(p.wheel),
           gear: p.gear, rpm: Math.round(p.rpm), ax: r2(p.ax), ay: r2(p.ay), speed: r2(p.speed), slip: r4(p.slip), drifting: r2(p.drifting), spin: r2(p.spin),
           off: r2(p.off), brake: r2(p.brake), nitro: r4(p.nitro), boosting: r2(p.boosting), shiftAt: p.shiftAt, ti: p.ti, loose: r2(p.loose),
           li: p.li, slot: p.slot, resetAt: p.resetAt, hitAt: p.hitAt, lastSeq: p.lastSeq,

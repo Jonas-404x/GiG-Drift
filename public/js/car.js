@@ -5,8 +5,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { canvasTex } from "./world.js";
-import { plateTex, bannerTex, carbonTex, titanTex, glowTex } from "./decals.js";
+import { plateTex, bannerTex, carbonTex, titanTex } from "./decals.js";
 import { Dice } from "./dice.js";
+import { Dash, DASH } from "./dash.js";
 const TUNE = window.GiGDriftTune, { LIGHT } = TUNE, { clamp, degToRad } = THREE.MathUtils;
 
 export const PAINTS = [
@@ -14,12 +15,13 @@ export const PAINTS = [
   ["Sonnenorange", "#e2560f"], ["Wasabi", "#6fae1f"], ["Tiefschwarz", "#0a0a0c"], ["Stahlsilber", "#8b929b"], ["Sakura", "#e58cae"], ["Zitrone", "#e5bd10"],
 ];
 export const RIMS = [["Poliert", "#dfe3e8"], ["Weiß", "#f0f0f0"], ["Bronze", "#9a6a32"], ["Graphit", "#34363b"], ["Schwarz", "#0d0d0f"], ["Gold", "#d9a520"], ["Rot", "#b3121a"]];
-const DEFAULT = { s15: ["#eceae4", "#dfe3e8"], sx180: ["#b3121a", "#f0f0f0"], ae86: ["#eceae4", "#34363b"], rx7: ["#e5bd10", "#9a6a32"], r34: ["#0b3fa8", "#d9a520"] };
+const DEFAULT = { s15: ["#eceae4", "#dfe3e8"], sx180: ["#b3121a", "#f0f0f0"], ae86: ["#eceae4", "#34363b"], rx7: ["#e5bd10", "#9a6a32"], r34: ["#0b3fa8", "#d9a520"], m3: ["#8b929b", "#dfe3e8"], lp770: ["#34363b", "#34363b"] };
 export const CAR_IDS = Object.keys(DEFAULT);
 export const defaultLook = (car) => ({ ...TUNE.BASE, car, paint: DEFAULT[car][0], rim: DEFAULT[car][1] });
+// Welches Auto ein Bot fährt, steht in drift-game.js (BOT_CARS)
 export const BOT_LOOKS = [
-  { car: "sx180", paint: "#b3121a", rim: "#f0f0f0" }, { car: "ae86", paint: "#eceae4", rim: "#34363b" }, { car: "rx7", paint: "#e5bd10", rim: "#9a6a32" },
-  { car: "r34", paint: "#0b3fa8", rim: "#d9a520" }, { car: "s15", paint: "#3a1466", rim: "#f0f0f0" }, { car: "rx7", paint: "#b3121a", rim: "#dfe3e8" }, { car: "sx180", paint: "#e58cae", rim: "#f0f0f0" },
+  { paint: "#b3121a", rim: "#f0f0f0" }, { paint: "#eceae4", rim: "#34363b" }, { paint: "#e5bd10", rim: "#9a6a32" },
+  { paint: "#0b3fa8", rim: "#d9a520" }, { paint: "#3a1466", rim: "#f0f0f0" }, { paint: "#b3121a", rim: "#dfe3e8" }, { paint: "#e58cae", rim: "#f0f0f0" },
 ];
 
 /* Werkstoffe der Lampen je Auto. Sie leuchten selbst, deshalb sitzt das Licht immer genau im Glas.
@@ -31,9 +33,11 @@ const LAMPS = {
   ae86: { mats: /Reflector|TailightFrame/, white: 0.5, gain: 1.7 },
   rx7: { mats: /Headlight_textures/, white: 0.05, gain: 1.6 },
   r34: { mats: /lights/, white: 0.3 },
+  m3: { mats: /Glass_ext-red|Glass_-_Red|Headlamp_bulb/, white: 0.1, gain: 1.8 },
+  lp770: { mats: /LIGT/, white: 0.1, gain: 1.2 },
 };
 // Augenhöhe auf dem Fahrersitz (+x ist links). Der RX-7 fehlt: sein Modell hat innen nur Platzhalter.
-export const EYES = { s15: [-0.34, 1.0, -0.4], sx180: [0.34, 1.0, -0.4], ae86: [-0.34, 1.05, -0.45], r34: [-0.36, 1.1, -0.4] };
+export const EYES = { s15: [-0.34, 1.0, -0.4], sx180: [0.34, 1.0, -0.4], ae86: [-0.34, 1.05, -0.45], r34: [-0.36, 1.1, -0.4], m3: [0.34, 1.07, -0.28], lp770: [0.35, 0.93, -0.3] };
 function lampMaterial(src, uni, { white, gain = 1 }, shift) {
   const m = src.clone();
   m.onBeforeCompile = (s) => {
@@ -50,6 +54,42 @@ function lampMaterial(src, uni, { white, gain = 1 }, shift) {
   };
   m.customProgramCacheKey = () => "lamp2";
   return m;
+}
+
+/* Autos hinterlassen in der Schablone eine 1. Was nur auf den Boden gehört (Licht, Schatten, Reifenspuren),
+   malt überall sonst: so färbt der Schein unter dem Auto nie Schweller, Felgen oder Anbauteile ein. */
+export const onGround = (m) => Object.assign(m, { stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1 });
+const onCar = (m) => Object.assign(m, { stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp });
+
+/* Licht unter dem Auto: Abstand zum Umriss des Autos gibt den Verlauf, die Runde um das Auto den Ablauf */
+const GLOW_MODE = Object.fromEntries(TUNE.GLOWP.map(([k], i) => [k, i]));
+function glowMaterial(size) {
+  return onGround(new THREE.ShaderMaterial({
+    uniforms: { cA: { value: new THREE.Color() }, cB: { value: new THREE.Color() }, size: { value: size }, zone: { value: new THREE.Vector3(1, 1, 1) }, t: { value: 0 }, mode: { value: 0 }, k: { value: 1 }, h: { value: 0.13 }, rev: { value: 0 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    vertexShader: "varying vec2 vP; void main(){ vP=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
+    fragmentShader: `uniform vec3 cA,cB,zone; uniform vec2 size; uniform float t,mode,k,h,rev; varying vec2 vP;
+      vec3 hue(float x){ return clamp(abs(mod(x*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.); }
+      void main(){
+        vec2 q=abs(vP)-size+.35; float d=length(max(q,0.))+min(max(q.x,q.y),0.)-.35;
+        // Je höher das Auto, desto breiter und schwächer der Schein
+        float w=.2+h*1.9, spread=d>0.?exp(-d*d/(w*w)-d*1.1):exp(d*1.5);
+        float side=smoothstep(-.1,.1,abs(vP.x)/size.x-abs(vP.y)/size.y), on=mix(vP.y>0.?zone.x:zone.z,zone.y,side);
+        float a=atan(vP.x/size.x,vP.y/size.y)/6.2831853+.5, m=1.; vec3 c=cA;
+        if(mode<.5) m=1.;
+        else if(mode<1.5) m=.3+.7*(.5+.5*sin(t*2.1));
+        else if(mode<2.5){ float f=fract(a*2.-t*.55); m=.07+1.5*pow(f,4.)*smoothstep(1.,.93,f); }
+        else if(mode<3.5) c=mix(cA,cB,.5+.5*sin(t*1.5));
+        else if(mode<4.5) c=mix(cB,cA,smoothstep(-.9,.9,vP.y));
+        else if(mode<5.5) c=mix(vec3(.04),vec3(1.),hue(fract(a+t*.16)));
+        else if(mode<6.5) m=.16+1.35*rev*rev;
+        else { float f=fract(t*.9); m=step(fract(f*8.),.5)*step(f,.375)+.05; c=mod(floor(t*.9),2.)<.5?cA:cB; }
+        float fade=smoothstep(1.5,.7,d);
+        gl_FragColor=vec4(c*m*on*k*spread*fade*(.34/(.2+h*1.1)),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
 }
 
 /* ---------- Werkstoffe mit fester Rolle ---------- */
@@ -109,8 +149,9 @@ const loadParts = (id, base) => piece("p" + id, `${base}${id}_parts.glb`, (g) =>
   o.traverse((m) => m.isMesh && l.push([m.material.name.replace(/\.\d+$/, ""), m.geometry]));
   return [o.name, l];
 })));
+export const hasStrobe = (l, k) => l.strobe.split(",").includes(k);
 const foreign = (l) => l.wheel && l.wheel !== "orig" && l.wheel !== l.car;
-const wants = (l) => TUNE.PARTS[l.car] && (Object.keys(TUNE.PARTS[l.car]).some((k) => l[k]) || ["bay", "grill", "all"].includes(l.strobe));
+const wants = (l) => TUNE.PARTS[l.car] && (Object.keys(TUNE.PARTS[l.car]).some((k) => l[k]) || hasStrobe(l, "bay") || hasStrobe(l, "grill"));
 /* Alles, was ein Aussehen außer dem Automodell braucht */
 export const loadPiece = (kind, id, low, base = "models/") => (kind === "wheel" ? loadWheel(id, low, base) : loadParts(id, base));
 export const loadKit = (l, low = false, base = "models/") => Promise.all([foreign(l) && loadWheel(l.wheel, low, base), wants(l) && loadParts(l.car, base)]);
@@ -204,8 +245,11 @@ const beamTex = () => (beamTex.t ??= canvasTex(256, 512, (g, w, h) => {
   g.fillRect(0, 0, w, h);
 }));
 const smooth = (t) => t * t * (3 - 2 * t);
-// Öffnungswinkel: Türen um die Hochachse mit leichtem Anheben, Klappen um die Querachse
-const SWING = { door_l: ["y", 1.12], door_r: ["y", -1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
+// Öffnungswinkel: Türen schwenken vorn angeschlagen nach außen, Klappen um die Querachse
+const SWING = { door_l: ["y", -1.12], door_r: ["y", 1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
+// Scherentüren schwenken vorn nach oben
+const SCISSOR = { door_l: ["x", 0.98], door_r: ["x", 0.98] };
+const swingOf = (id, n) => (id === "lp770" && SCISSOR[n]) || SWING[n];
 
 // Lage des hinteren Kennzeichens: Höhe, Länge, Neigung nach oben
 const PLATE = { s15: [0.352, -2.186, 0.51], ae86: [0.647, -1.995, 0.16] };
@@ -261,6 +305,7 @@ function extraMats() {
   });
 }
 
+export const BAY_FLASH = 0.7;
 export class Car {
   constructor(model, look, q = 2, base = "models/") {
     const C = common();
@@ -315,6 +360,7 @@ export class Car {
       add((this[n] = new THREE.Group()), M[n]);
       this.body.add(this[n]);
     }
+    if (DASH[model.id] && !model.low) this.dash = new Dash(this, model.id);
     if (M.dice_a && !model.low) this.dice = new Dice(this, M);
     // Karosserie so weit absenken, wie die Räder im Modell über dem Boden schwebten
     this.drop = ["f", "r"].reduce((a, k) => a + ((I.wheels[k].y - (I.wheels[k].was ?? I.wheels[k].y)) / 2 || 0), 0);
@@ -349,15 +395,21 @@ export class Car {
           return m.color;
         }));
     }
-    for (const n of ["led_l", "led_r"]) this.mats[n] = new THREE.MeshBasicMaterial({ color: 0x1a1a1e });
+    for (const n of ["led_l", "led_r"]) this.mats[n] = new THREE.MeshBasicMaterial({ color: 0x1a1a1e }), (this.mats["bay_" + n] = this.mats[n].clone());
     // Weicher Kontaktschatten, funktioniert auch ohne Schattenkarte
-    const sh = (this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })));
+    const sh = (this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2), onGround(new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }))));
     sh.position.y = 0.03;
     sh.renderOrder = 1;
     const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 19).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 })));
     beam.position.set(0, 0.09, 11.2);
     beam.renderOrder = 1;
     this.group.add(sh, beam);
+    onGround(beam.material);
+    // Helligkeit der Lampen: eine Glühlampe braucht einen Moment bis sie voll da ist und glüht nach
+    this.lit = { tail: 0, stop: 0, head: 0, high: 0, rev: 0 };
+    this.lazy = 1;
+    this.dt = 1;
+    this.rpm = 0; // 0…1, für das Licht unter dem Auto
     this.spinF = this.spinR = this.steer = this.steerV = 0;
     this.roll = this.pitch = this.clock = 0;
     this.flash = [0, 0];
@@ -403,18 +455,27 @@ export class Car {
     if (this.plate) this.fitPlate(l, B);
     // Licht unter dem Auto
     if (l.glow && !this.neon) {
-      this.neon = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 6.1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6 }));
-      this.neon.position.y = 0.045;
+      const size = new THREE.Vector2(this.model.info.wheels.r.x + 0.02, this.model.info.length / 2 - 0.16);
+      this.neon = new THREE.Mesh(new THREE.PlaneGeometry(size.x * 2 + 3, size.y * 2 + 3).rotateX(-Math.PI / 2), glowMaterial(size));
+      this.neon.position.y = 0.05;
       this.neon.renderOrder = 2;
       this.group.add(this.neon);
     }
     if (this.neon) {
       this.neon.visible = !!l.glow && !this.neonOff;
-      if (l.glow) this.neon.material.color.set(l.glow).multiplyScalar(1.7);
+      const u = this.neon.material.uniforms;
+      u.cA.value.set(l.glow || "#000");
+      u.cB.value.set(l.glow2);
+      u.mode.value = GLOW_MODE[l.glowP];
+      u.k.value = l.glowI * 1.25;
+      u.zone.value.set(...["front", "side", "rear"].map((z) => +l.glowZ.includes(z)));
     }
+    this.group.traverse((m) => {
+      if (m.isMesh && !m.material.transparent && !m.material.stencilWrite) onCar(m.material);
+    });
   }
   fitParts(l, P, B) {
-    const list = [...["front", "canards", "side", "wing", "rear", "exhaust", "tow"].map((k) => l[k]), l.banner && "banner", ["bay", "all"].includes(l.strobe) && "strobe_bay", ["grill", "all"].includes(l.strobe) && "strobe_grill"].filter(Boolean);
+    const list = [...["front", "canards", "side", "wing", "rear", "exhaust", "tow"].map((k) => l[k]), l.banner && "banner", hasStrobe(l, "bay") && "strobe_bay", hasStrobe(l, "grill") && "strobe_grill"].filter(Boolean);
     const key = list.join() + l.finish, text = l.banner + l.bannerC;
     if (l.banner && B.banner !== text) {
       const m = (this.mats.banner ??= new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.4, side: THREE.DoubleSide }));
@@ -436,7 +497,7 @@ export class Car {
     const g = new THREE.Group(), D = extraMats(), f = this.look.finish;
     g.name = n;
     for (const [role, geo] of P[n] || []) {
-      const m = new THREE.Mesh(geo, role === "part" ? (f === "paint" ? this.mats.paint : D[f]) : this.mats[role] || D[role]);
+      const m = new THREE.Mesh(geo, role === "part" ? (f === "paint" ? this.mats.paint : D[f]) : (n === "strobe_bay" && this.mats["bay_" + role]) || this.mats[role] || D[role]);
       m.castShadow = role !== "banner";
       m.receiveShadow = true;
       if (role === "banner") m.renderOrder = 4;
@@ -465,11 +526,18 @@ export class Car {
   }
   /* Grundlicht: brake 0…1, reverse, head 0 aus, 1 an, 2 Fernlicht */
   lamps(brake, reverse, head = 1) {
-    const U = this.lampU, f = this.flash, k = Math.min(1, head) + (head > 1 ? 0.9 : 0), turn = U.uTurn.value;
-    U.uTail.value = brake > 0.05 ? 9 : 2.4 * Math.min(1, head);
+    const L = this.lit, ease = (n, want, up, down) => (L[n] += (want - L[n]) * (1 - Math.exp((-this.dt * (want > L[n] ? up : down)) / this.lazy)));
+    ease("tail", Math.min(1, head), 11, 8);
+    ease("stop", brake > 0.05 ? 1 : 0, 26, 15);
+    ease("head", Math.min(1, head), 9, 6);
+    ease("high", head > 1 ? 1 : 0, 12, 8);
+    ease("rev", reverse ? 1 : 0, 14, 9);
+    const U = this.lampU, f = this.flash, k = L.head ** 1.7 + L.high ** 1.7 * 0.9, turn = U.uTurn.value;
+    U.uTail.value = 2.4 * L.tail * L.tail * (1 - L.stop) + 9 * L.stop;
     U.uHead.value = 3 * k;
-    U.uRev.value = reverse ? 5 : 0;
-    const eye = ["head", "all"].includes(this.look.strobe), c = strobeC.set(this.look.strobeC);
+    U.uRev.value = 5 * L.rev;
+    this.headK = k;
+    const eye = hasStrobe(this.look, "head"), c = strobeC.set(this.look.strobeC);
     [U.uFlashL.value, U.uFlashR.value].forEach((v, i) => v.copy(c).multiplyScalar(eye ? f[i] * 14 : 0));
     this.bulbs.forEach(([main, side], i) => {
       main.setRGB(0.25 + 5 * k, 0.25 + 5.4 * k, 0.27 + 6 * k);
@@ -477,11 +545,25 @@ export class Car {
       const t = i ? turn.y : turn.x;
       side.setRGB(0.3 + 9 * t, 0.16 + 2.6 * t, 0.03);
     });
-    ["led_l", "led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 12 * f[i] : 0.12));
+    ["led_l", "led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 9 * f[i] : 0.12));
+    ["bay_led_l", "bay_led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 2.6 * f[i] : 0.08));
+  }
+  /* Lichtkegel auf dem Boden folgt der Helligkeit der Scheinwerfer */
+  shine() {
+    this.beam.visible = this.headK > 0.01;
+    this.beam.material.opacity = Math.min(0.85, this.headK * 0.5);
   }
   /* Blinker und Blitzer laufen nach der eigenen Uhr des Autos. li = Schalterstellung */
   signals(li, dt) {
     this.clock += dt;
+    this.dt = dt;
+    if (this.neon) {
+      const u = this.neon.material.uniforms;
+      u.t.value = this.clock * this.look.glowS;
+      u.rev.value += (this.rpm - u.rev.value) * (1 - Math.exp(-dt * 14));
+      // Schein rückt mit der Karosserie mit: Fahrwerkshöhe und Einfedern
+      u.h.value = Math.max(0.05, 0.13 + this.body.position.y - this.drop);
+    }
     const on = (li & (LIGHT.left | LIGHT.right)) !== 0;
     this.beat = on ? (this.beat || 0) + dt : 0;
     const lit = +(on && this.beat % 0.72 < 0.38), T = this.lampU.uTurn.value, k = 1 - Math.exp(-dt * 34);
@@ -506,7 +588,7 @@ export class Car {
     this.neonOff = !!(li & LIGHT.dark);
     if (this.neon) this.neon.visible = !!this.look.glow && !this.neonOff;
     if (this.bay) {
-      this.bay.intensity = ["bay", "all"].includes(this.look.strobe) ? Math.max(...F) * 5 : 0;
+      this.bay.intensity = hasStrobe(this.look, "bay") ? Math.max(...F) * BAY_FLASH : 0;
       this.bay.color.set(this.look.strobeC);
     }
   }
@@ -529,7 +611,10 @@ export class Car {
     for (const [n, f] of Object.entries(this.flaps)) {
       if (f.now === f.want) continue;
       f.now += Math.sign(f.want - f.now) * Math.min(Math.abs(f.want - f.now), dt / 0.9);
-      f.g.rotation[SWING[n][0]] = SWING[n][1] * smooth(f.now);
+      const [axis, a] = swingOf(this.model.id, n);
+      f.g.rotation[axis] = a * smooth(f.now);
+      // Scherentür: erst ein Stück nach außen, sonst streift sie das Dach
+      if (axis === "x" && n.startsWith("door")) f.g.rotation.z = (n === "door_l" ? -0.16 : 0.16) * smooth(Math.min(1, f.now * 2));
     }
   }
   /* s = Physik-Zustand, ground = Höhe und Neigung der Strecke */
@@ -554,15 +639,16 @@ export class Car {
     this.body.rotation.set(this.pitch, 0, this.roll);
     for (const w of this.wheels) w.spin.rotation.x = w.front ? this.spinF : this.spinR;
     const li = s.li ?? 1, head = li & LIGHT.high ? 2 : li & LIGHT.head ? 1 : 0;
+    this.rpm = clamp(((s.rpm || 0) - 900) / 6500, 0, 1);
     this.signals(li, dt);
     this.lamps(s.brake, u < -0.5, head);
-    this.beam.visible = head > 0;
-    this.beam.material.opacity = head > 1 ? 0.85 : 0.5;
+    this.shine();
     if (this.spot) {
-      this.spot.intensity = this.spot.userData.full * [0, 1, 1.9][head];
-      this.spot.angle = head > 1 ? 0.62 : 0.5;
+      this.spot.intensity = this.spot.userData.full * this.headK;
+      this.spot.angle = 0.5 + 0.12 * this.lit.high;
     }
     this.dice?.drive(s, dt);
+    this.dash?.step({ rpm: s.rpm, speed: s.speed, gear: u < -0.5 ? -1 : s.gear, li, hand: this.hand, on: true }, dt, this.seen);
   }
   dispose() {
     this.dead = true;
@@ -573,6 +659,7 @@ export class Car {
     this.mats.banner?.map?.dispose();
     for (const m of Object.values(this.mats)) m.dispose();
     this.dice?.dispose();
+    this.dash?.dispose();
     for (const m of [this.contact, this.beam, this.neon].filter(Boolean)) (m.geometry.dispose(), m.material.dispose());
   }
 }

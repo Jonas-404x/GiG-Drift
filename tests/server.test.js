@@ -26,7 +26,7 @@ test("Lobby, Rechte, Session, Ein- und Aussteigen", async (t) => {
   assert.equal((await rpc(a, "start", {})).ok, true);
   const r = await play;
   assert.equal(r.settings.bots, 6);
-  assert.equal(r.settings.track, "yard");
+  assert.equal(r.settings.track, "city");
   assert.equal((await rpc(a, "settings", { drift: { bots: 1 } })).ok, false, "während der Fahrt gesperrt");
   let seq = 0;
   const drive = setInterval(() => b.emit("input", { kind: "controls", roundId: r.round.id, axis: 0, throttle: 1, seq: ++seq }), 50);

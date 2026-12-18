@@ -17,7 +17,9 @@
   const G = 9.81;
 
   /* ------------------------------------------------------------ Autos */
-  // Alle Autos fahren sich gleich: die Wahl ist Geschmackssache. Eigene Werte je Auto lassen sich hier ergänzen.
+  /* Grundwerte = S15 im Drift-Umbau. Jedes Auto bringt eigenes Gewicht, Radstand, Getriebe, Drehzahlgrenze und
+     Drehmomentverlauf mit, angelehnt an die echten Daten. Reifen und Kraft sind so gewählt, dass alle driften können:
+     leichte, schwache Autos brauchen Schwung, starke lassen sich mit dem Gas lenken. */
   const BASE = {
     mass: 1240,
     izz: 1750,
@@ -27,7 +29,11 @@
     radius: 0.32,
     gears: [3.4, 2.1, 1.5, 1.15, 0.92, 0.76],
     final: 4.1,
-    torque: 430,
+    torque: 430, // Nm im Grund; am Scheitel das 1,3-Fache
+    low: 0.55, // Anteil des Drehmoments von unten heraus: klein = Turboloch
+    peak: 0.52, // Drehzahl (Anteil der Grenze), ab der alles anliegt
+    awd: 0, // Anteil der Antriebskraft an der Vorderachse
+    agile: 1, // wie willig das Heck dem Gas folgt
     idle: 950,
     redline: 7600,
     wheelMass: 70, // wirksame Trägheit des Antriebs an der Hinterachse
@@ -41,15 +47,96 @@
     half: { w: 0.9, l: 2.2 },
   };
   const CARS = {
-    s15: { ...BASE, id: "s15", name: "Nissan Silvia S15", sub: "SR20DET · Widebody" },
-    sx180: { ...BASE, id: "sx180", name: "Nissan 180SX", sub: "SR20DET · Heckflügel" },
-    ae86: { ...BASE, id: "ae86", name: "Toyota AE86 Trueno", sub: "4A-GE · Klappscheinwerfer" },
-    rx7: { ...BASE, id: "rx7", name: "Mazda RX-7", sub: "13B-REW · Wankel" },
-    r34: { ...BASE, id: "r34", name: "Nissan Skyline R34", sub: "RB26DETT" },
+    s15: { ...BASE, id: "s15", name: "Nissan Silvia S15", sub: "SR20DET · Widebody", rims: "Silvia" },
+    // Wie der S15, weniger Ladedruck und fünf lange Gänge: gutmütig
+    sx180: { ...BASE, mass: 1210, izz: 1690, a: 1.18, b: 1.295, torque: 385, low: 0.6, peak: 0.48, redline: 7400, gears: [3.32, 1.9, 1.31, 1, 0.8], final: 4.08, muF: 1.3, muR: 1.19, id: "sx180", name: "Nissan 180SX", sub: "SR20DET · Heckflügel", rims: "180SX" },
+    // Leicht, schmal bereift, Saugmotor mit Drehzahl: lebt vom Schwung, reagiert am schnellsten
+    ae86: { ...BASE, mass: 960, izz: 1230, a: 1.13, b: 1.27, cgh: 0.47, radius: 0.3, torque: 262, low: 0.62, peak: 0.66, redline: 8000, idle: 1050, gears: [3.59, 2.02, 1.384, 1, 0.86], final: 4.78, wheelMass: 52, drag: 0.86, roll: 100, brake: 11500, muF: 1.25, muR: 1.1, agile: 1.12, half: { w: 0.84, l: 2.1 }, id: "ae86", name: "Toyota AE86 Trueno", sub: "4A-GE · Klappscheinwerfer", rims: "Trueno" },
+    // Wankel hinter der Vorderachse, 50:50, kurzer Radstand: dreht hoch und lenkt spitz ein
+    rx7: { ...BASE, mass: 1270, izz: 1600, a: 1.2, b: 1.225, cgh: 0.42, torque: 425, low: 0.4, peak: 0.6, redline: 8200, idle: 1000, gears: [3.48, 2.02, 1.39, 1, 0.76], final: 4.3, muF: 1.35, muR: 1.25, agile: 1.12, half: { w: 0.9, l: 2.14 }, id: "rx7", name: "Mazda RX-7", sub: "13B-REW · Wankel", rims: "RX-7" },
+    // Schwer, lang, RB26 mit Allrad: zieht sich aus dem Winkel, träge und stabil, viel Schub am Ausgang
+    r34: { ...BASE, mass: 1540, izz: 2350, a: 1.2, b: 1.465, cgh: 0.46, torque: 600, low: 0.45, peak: 0.58, redline: 8000, gears: [3.83, 2.36, 1.69, 1.31, 1, 0.79], final: 3.55, wheelMass: 80, drag: 1, roll: 160, brake: 19000, muF: 1.34, muR: 1.26, awd: 0.16, agile: 0.9, half: { w: 0.92, l: 2.3 }, id: "r34", name: "Nissan Skyline R34", sub: "RB26DETT", rims: "Skyline" },
+    // Saugender Reihensechser mit Schub von unten, ausgewogen und lang: sauber zu dosieren
+    m3: { ...BASE, mass: 1480, izz: 2120, a: 1.36, b: 1.37, cgh: 0.45, torque: 500, low: 0.78, peak: 0.58, redline: 8000, idle: 900, gears: [4.23, 2.53, 1.67, 1.23, 1, 0.83], final: 3.62, wheelMass: 76, roll: 150, brake: 18500, muF: 1.36, muR: 1.27, agile: 0.96, half: { w: 0.91, l: 2.24 }, id: "m3", name: "BMW M3 E46", sub: "S54 · Reihensechser", rims: "M3" },
+    // V12 im Heck, Allrad, breite Reifen: spät im Drift, dann viel Schwung im Heck
+    lp770: { ...BASE, mass: 1620, izz: 2400, a: 1.42, b: 1.28, cgh: 0.37, radius: 0.34, torque: 600, low: 0.72, peak: 0.6, redline: 8600, idle: 1050, gears: [3.91, 2.44, 1.81, 1.46, 1.19, 0.97, 0.84], final: 3.5, wheelMass: 88, drag: 0.9, roll: 170, brake: 23000, muF: 1.46, muR: 1.3, awd: 0.2, agile: 1.05, half: { w: 1.02, l: 2.42 }, id: "lp770", name: "Lamborghini Centenario", sub: "V12 · Allrad", rims: "Centenario" },
   };
 
   /* ------------------------------------------------------------ Strecken */
+  /* Große Stadt: Straßenraster mit breiten Alleen, Kreiseln und einer Hochstraße rundherum.
+     Straßen als [Mitte, halbe Breite zwischen den Häusern, Gehweg]; die breiten sind Alleen mit Rampe zur Hochstraße.
+     Alles Feste sind Rechtecke [x, z, halbe Breite, halbe Länge, Eckradien, Eigenschaften]. */
+  function buildCity() {
+    const IN = 290, OUT = 320, ave = (c) => [c, 13, 4], st = (c) => [c, 9.5, 3.2],
+      X = [st(-196), ave(-84), st(36), ave(156)], Z = [ave(-180), st(-62), ave(58), st(178)],
+      gaps = (S) => [...S, null].map((e, i) => [i ? S[i - 1][0] + S[i - 1][1] : -IN, e ? e[0] - e[1] : IN]),
+      GX = gaps(X), GZ = gaps(Z), islands = [], blocks = [], wide = (s) => s && s[1] === 13;
+    const put = (x0, x1, z0, z1, r, o) => islands.push([(x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, r, o]);
+    GX.forEach(([x0, x1], i) =>
+      GZ.forEach(([z0, z1], j) => {
+        // Ecken: außen weiter Bogen der Hochstraße, an Kreiseln weit ausgerundet, sonst Bordsteinradius
+        const corner = (sx, sz) => {
+          const a = X[sx > 0 ? i : i - 1], b = Z[sz > 0 ? j : j - 1];
+          return !a && !b ? 42 : !a || !b ? 5 : wide(a) && wide(b) ? 24 : 14;
+        };
+        const r = [corner(-1, -1), corner(1, -1), corner(-1, 1), corner(1, 1)],
+          // Gehwegbreite je Seite: links, rechts, unten, oben
+          walk = [X[i - 1], X[i], Z[j - 1], Z[j]].map((s) => (s ? s[2] : 0)), o = { i, j, r, walk, x0, x1, z0, z1 };
+        blocks.push(o);
+        if (i === 2 && j === 2) return void (o.kind = "plaza");
+        o.kind = i === 0 && j > 0 && j < 4 ? "homes" : i === 1 && j === 4 ? "homes" : i === 3 && j === 3 ? "park" : i === 3 && j === 1 ? "tower" : "city";
+        const B = (a, b, c, d, rr, w) => put(a, b, c, d, rr, { kind: o.kind, i, j, walk: w });
+        const [w0, w1, w2, w3] = walk;
+        if (i === 0 && o.kind === "homes") {
+          // Wohngasse mitten durch den Block
+          B(x0, -253, z0, z1, [r[0], 4, r[2], 4], [w0, 1, w2, w3]);
+          B(-241, x1, z0, z1, [4, r[1], 4, r[3]], [1, w1, w2, w3]);
+        } else if (i === 3 && j === 2) {
+          // Neongasse
+          B(x0, x1, z0, -10, [r[0], r[1], 4, 4], [w0, w1, w2, 1]);
+          B(x0, x1, 2, z1, [4, 4, r[2], r[3]], [w0, w1, 1, w3]);
+        } else B(x0, x1, z0, z1, r, walk);
+      }));
+    // Platz in der Mitte: Laden, Tankstelle und Baumkübel
+    const part = (x, z, w, l, kind) => islands.push([x, z, w, l, 0.6, { kind }]);
+    part(-50, 34, 13, 7, "shop");
+    part(6, -43, 9, 5.5, "gas");
+    for (const x of [-5, 17]) part(x, -22, 3.2, 0.7, "pump");
+    for (const x of [-8, 10]) part(x, 41.5, 5, 1.2, "green");
+    part(-68, -20, 1.2, 12, "green");
+    // Nebenstraßen enden an der Mauer der Hochstraße
+    for (const [c, h] of [...X, null].filter((s) => s && !wide(s))) for (const s of [-1, 1]) put(c - h, c + h, s * IN - 1.5, s * IN + 1.5, 0, { kind: "end" });
+    for (const [c, h] of Z.filter((s) => !wide(s))) for (const s of [-1, 1]) put(s * IN - 1.5, s * IN + 1.5, c - h, c + h, 0, { kind: "end" });
+    // Mittelwand der Hochstraße, offen an den Rampen
+    const mid = (IN + OUT) / 2;
+    for (const s of [-1, 1]) {
+      for (const [a, b] of [[-236, -112], [-56, 128], [184, 236]]) put(a, b, s * mid - 0.35, s * mid + 0.35, 0.3, { kind: "median" });
+      for (const [a, b] of [[-236, -208], [-152, 30], [86, 236]]) put(s * mid - 0.35, s * mid + 0.35, a, b, 0.3, { kind: "median" });
+    }
+    const rounds = [];
+    for (const x of X.filter(wide)) for (const z of Z.filter(wide)) rounds.push([x[0], z[0], 9]);
+    // Lichtmasten auf dem Platz, um die man Donuts fährt
+    rounds.push([-28, -12, 0.9], [4, 12, 0.9]);
+    return { w: OUT, l: OUT, r: 72, islands, rounds, city: { IN, OUT, X, Z, blocks, deck: 6, ramp: [220, 290] } };
+  }
+
   const TRACKS = {
+    city: {
+      id: "city",
+      name: "Midori City",
+      kanji: "街",
+      mood: "dusk",
+      width: 10,
+      verge: 1,
+      size: "Offene Stadt",
+      description: "Große Stadt am Abend. Alleen, Kreisel, Gassen und eine Hochstraße rundherum.",
+      lot: buildCity(),
+      points: [
+        [-84, -90], [-84, -62], [-84, 0], [-80, 32], [-67, 50], [-67, 66], [-80, 84], [-85, 112], [-88, 147], [-79, 169], [-57, 178], [-10, 177], [36, 178],
+        [90, 177], [129, 178], [151, 169], [160, 147], [157, 112], [152, 84], [139, 66], [139, 50], [152, 32], [156, 0], [156, -62],
+        [157, -118], [154, -151], [138.5, -171], [104, -180.5], [36, -180], [-32, -180.5], [-66.5, -171], [-82, -151], [-85, -120],
+      ],
+    },
     yard: {
       id: "yard",
       name: "Hafenplatz",
@@ -57,6 +144,7 @@
       mood: "city",
       width: 14,
       verge: 1.5,
+      size: "Offener Platz",
       description: "Offener Platz zwischen Containern. Kreisel, Slalom, Donuts, freies Driften.",
       // Offene Fläche: halbe Breite und Länge, Inseln [x, z, halbe Breite, halbe Länge], Kreisel und Reifenstapel [x, z, Radius]
       lot: {
@@ -207,12 +295,12 @@
     return { index: best, side, at, angle: p.angle + wrap(q.angle - p.angle) * f * 0.5, k: p.k };
   }
 
-  function spawn(track, slot) {
+  function spawn(track, slot, car = "s15") {
     const back = 9 + slot * 7.5,
       i = (Math.round(-back / track.step) + track.count * 4) % track.count,
       p = track.pts[i],
       side = (slot % 2 ? -1 : 1) * track.width * 0.21;
-    return newCar({ x: p.x + Math.cos(p.angle) * side, z: p.z - Math.sin(p.angle) * side, heading: p.angle, ti: i });
+    return newCar({ car, x: p.x + Math.cos(p.angle) * side, z: p.z - Math.sin(p.angle) * side, heading: p.angle, ti: i });
   }
   function newCar(o) {
     return Object.assign({
@@ -229,7 +317,15 @@
   function engineTorque(C, rpm) {
     const x = rpm / C.redline;
     if (x > 1.02) return 0;
-    return C.torque * (0.55 + 0.75 * smooth(0.12, 0.52, x) - 0.34 * smooth(0.72, 1.02, x));
+    return C.torque * (C.low + (1.3 - C.low) * smooth(0.12, C.peak, x) - 0.34 * smooth(Math.max(0.72, C.peak + 0.08), 1.02, x));
+  }
+
+  /* Kennwerte fürs Menü, aus den Fahrdaten gerechnet: Leistung in PS, Gewicht, Antrieb */
+  function facts(id) {
+    const C = CARS[id];
+    let ps = 0;
+    for (let n = 2000; n <= C.redline; n += 100) ps = Math.max(ps, (engineTorque(C, n) * n) / 7023.5);
+    return { ps: Math.round(ps / 5) * 5, kg: C.mass, rpm: C.redline, drive: C.awd ? "Allrad" : "Heck" };
   }
 
   // Abstimmung des Driftgefühls
@@ -298,9 +394,9 @@
       /* Antrieb: Motor, Getriebe, Hinterrad-Umfangsgeschwindigkeit als eigener Zustand */
       const ratio = C.gears[p.gear - 1] * C.final,
         wrpm = (Math.abs(p.wheel) / C.radius) * ratio * 9.5493;
-      const er = Math.max(C.idle, wrpm, gas > 0.1 && V < 9 ? 3600 * gas : 0);
+      const er = Math.max(C.idle, wrpm, gas > 0.1 && V < 9 ? C.redline * 0.474 * gas : 0);
       // Handbremse heißt auskuppeln: der Motor dreht frei weiter, statt mit den Rädern stehen zu bleiben
-      const free = Math.min(C.redline * 0.97, Math.max(C.idle, (ua * ratio * 9.5493) / C.radius, gas * 6400)),
+      const free = Math.min(C.redline * 0.97, Math.max(C.idle, (ua * ratio * 9.5493) / C.radius, gas * C.redline * 0.842)),
         turn = (hand ? 15000 : 24000) * h;
       p.rpm += clamp((hand ? free : er) - p.rpm, -turn, turn);
       const shifting = now - p.shiftAt < 110;
@@ -308,8 +404,11 @@
       if (!shifting) drive = (engineTorque(C, er) * gas * ratio * 0.9) / C.radius;
       if (wrpm > C.redline) drive *= 0;
       drive *= 1 + 0.32 * p.boosting + 0.12 * boost;
-      if (gas < 0.05 && wrpm > C.idle * 1.2) drive -= 260 * ratio * 0.16 * Math.sign(p.wheel);
-      if (reversing) drive = u > -9 ? -5200 * -throttleIn : 0;
+      if (gas < 0.05 && wrpm > C.idle * 1.2) drive -= 0.6 * C.torque * ratio * 0.16 * Math.sign(p.wheel);
+      if (reversing) drive = u > -9 ? -4.2 * C.mass * -throttleIn : 0;
+      // Allrad: ein Teil der Kraft zieht über die Vorderräder
+      const pullF = drive > 0 && !hand && !burn ? Math.min(drive * C.awd, C.muF * Ff * 0.55) : 0;
+      drive -= pullF;
 
       /* Hinterachse: kombinierter Schlupf längs und quer */
       // Anfahr-Hilfe: geradeaus nur so viel Schlupf, wie die Reifen in Vortrieb umsetzen
@@ -350,13 +449,13 @@
       const Fbx = -Math.sign(wu) * Math.min(brk * C.brake * 0.64, muF * Ff * 0.96) * Math.min(1, Math.abs(wu) / 0.6);
       const left = Math.sqrt(Math.max(0.12, 1 - (Fbx / (muF * Ff)) ** 2));
       const Fy = muF * Ff * tyre(af, 8.5, 1.36) * left;
-      const Fx_ = Fbx * cs - Fy * ss,
-        Fy_ = Fbx * ss + Fy * cs;
+      const Fx_ = (Fbx + pullF) * cs - Fy * ss,
+        Fy_ = (Fbx + pullF) * ss + Fy * cs;
 
       /* Widerstände */
       let X = Rx + Fx_ - C.drag * V * u - C.roll * Math.sign(u) * Math.min(1, Math.abs(u)) - p.off * 190 * u;
       let Y = Ry + Fy_ - C.drag * V * v - p.off * 190 * v;
-      if (p.boosting > 0.05) X += 2600 * p.boosting;
+      if (p.boosting > 0.05) X += 2.1 * C.mass * p.boosting;
 
       /* Drift-Hilfe: hält Tempo, führt den Winkel. Reine Arcade-Schicht über der Reifenphysik. */
       let M = C.a * Fy_ - C.b * Ry;
@@ -377,7 +476,7 @@
         const lat = (-ty * X + tx * Y) / C.mass,
           path = lat / V;
         // Gas drückt das Heck weiter herum, Lupfen nimmt Winkel weg
-        M += sb * C.izz * T.power * drift * gas * (1 - smooth(1.1, 1.5, Math.abs(beta)));
+        M += sb * C.izz * T.power * C.agile * drift * gas * (1 - smooth(1.1, 1.5, Math.abs(beta)));
         // Nur Dämpfung, kein Zielwinkel: Drehungen kommen träge genug, um sie mit Tasten zu fangen
         M -= C.izz * T.damp * drift * assist * (p.yaw - path);
         // Griff-Bereich: Gierrate an das koppeln, was die Reifen seitlich hergeben
@@ -428,7 +527,7 @@
     p.speed = Math.hypot(p.vx, p.vz);
     p.topSpeed = Math.max(p.topSpeed, p.speed);
     (track.lot ? lotWalls : walls)(p, C, track);
-    if (!Number.isFinite(p.x + p.z + p.heading + p.vx + p.vz + p.yaw)) Object.assign(p, spawn(track, 0));
+    if (!Number.isFinite(p.x + p.z + p.heading + p.vx + p.vz + p.yaw)) Object.assign(p, spawn(track, 0, p.car));
   }
 
   /* Stoß an einem Punkt relativ zum Schwerpunkt; (nx, nz) zeigt von der Wand weg */
@@ -466,8 +565,15 @@
     p.hit = hit;
   }
   /* Offener Platz: drei Kreise am Auto gegen Außenrand und Inseln */
+  // Eckradius eines Rechtecks im Viertel, in dem (x, z) liegt: eine Zahl oder [links unten, rechts unten, links oben, rechts oben]
+  const radius = (e, x, z) => (typeof e[4] === "object" ? e[4][(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)] : e[4] || 0);
+  // Abstand zu einem Rechteck mit runden Ecken, innen negativ
+  function boxDist(e, px, pz) {
+    const x = px - e[0], z = pz - e[1], r = radius(e, x, z), qx = Math.abs(x) - e[2] + r, qz = Math.abs(z) - e[3] + r;
+    return Math.hypot(Math.max(0, qx), Math.max(0, qz)) + Math.min(0, Math.max(qx, qz)) - r;
+  }
   function lotWalls(p, C, track) {
-    const { w, l, islands, rounds = [] } = track.lot, R = 0.92;
+    const { w, l, r: rc = 0, islands, rounds = [] } = track.lot, R = 0.92;
     let hit = 0;
     for (const o of [-1.28, 0, 1.28]) {
       const rx = Math.sin(p.heading) * o, rz = Math.cos(p.heading) * o;
@@ -480,13 +586,22 @@
         const x = p.x + rx - ix, z = p.z + rz - iz, d = Math.hypot(x, z) || 1e-4;
         if (d < r + R) push(x / d, z / d, r + R - d);
       }
+      // Außenrand, auf Wunsch mit runden Ecken
+      const cx = Math.abs(p.x + rx) - w + rc, cz = Math.abs(p.z + rz) - l + rc;
+      if (rc && cx > 0 && cz > 0) {
+        const d = Math.hypot(cx, cz);
+        if (d > rc - R) push((-Math.sign(p.x) * cx) / d, (-Math.sign(p.z) * cz) / d, d - rc + R);
+        // In der Ecke gibt es keine geraden Wände
+      }
       const ox = Math.abs(p.x + rx) + R - w, oz = Math.abs(p.z + rz) + R - l;
       if (ox > 0) push(-Math.sign(p.x), 0, ox);
       if (oz > 0) push(0, -Math.sign(p.z), oz);
-      for (const [ix, iz, iw, il] of islands) {
-        const x = p.x + rx - ix, z = p.z + rz - iz, qx = clamp(x, -iw, iw), qz = clamp(z, -il, il), d = Math.hypot(x - qx, z - qz);
-        if (d >= R) continue;
-        if (d > 1e-4) push((x - qx) / d, (z - qz) / d, R - d);
+      for (const e of islands) {
+        const [ix, iz, iw, il] = e, x = p.x + rx - ix, z = p.z + rz - iz;
+        if (Math.abs(x) > iw + R || Math.abs(z) > il + R) continue;
+        const r = radius(e, x, z), qx = clamp(x, r - iw, iw - r), qz = clamp(z, r - il, il - r), d = Math.hypot(x - qx, z - qz);
+        if (d >= R + r) continue;
+        if (d > 1e-4) push((x - qx) / d, (z - qz) / d, R + r - d);
         else if (iw - Math.abs(x) < il - Math.abs(z)) push(Math.sign(x) || 1, 0, iw - Math.abs(x) + R);
         else push(0, Math.sign(z) || 1, il - Math.abs(z) + R);
       }
@@ -526,5 +641,5 @@
     return vn;
   }
 
-  return { CARS, TRACKS, TUNE, makeTrack, nearest, spawn, newCar, stepCar, collide, clamp, wrap, smooth };
+  return { CARS, facts, TRACKS, TUNE, makeTrack, nearest, spawn, newCar, stepCar, collide, boxDist, clamp, wrap, smooth };
 });

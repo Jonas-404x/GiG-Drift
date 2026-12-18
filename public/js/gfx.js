@@ -19,7 +19,7 @@ class ViewsPass extends Pass {
 export class Gfx {
   constructor(canvas) {
     this.canvas = canvas;
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: "high-performance" }));
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.info.autoReset = false;
@@ -40,30 +40,36 @@ export class Gfx {
   setQuality(q) {
     this.auto = q === "auto";
     this.auto0 ??= this.guess();
-    this.q = this.auto ? this.auto0 : Number(q);
+    const next = this.auto ? this.auto0 : Number(q);
+    const rebuild = this.q !== next || this.bloomBuilt !== this.opt.bloom;
+    this.q = next;
     this.scale = 1;
     this.capped = false;
     this.trial = 0;
     this.renderer.shadowMap.enabled = this.q > 0 && this.opt.shadows;
-    this.build();
+    if (rebuild) this.build(); else this.resize();
   }
   build() {
+    this.bloomBuilt = this.opt.bloom;
+    for (const pass of this.composer?.passes || []) pass.dispose?.();
     this.composer?.dispose();
     this.composer = null;
     if (this.q > 0) {
-      const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2 });
+      const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2, stencilBuffer: true });
       this.composer = new EffectComposer(this.renderer, t);
       this.composer.addPass(new ViewsPass(this));
-      if (this.opt.bloom) this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.55, 1.0));
+      if (this.opt.bloom) this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25));
       this.composer.addPass(new OutputPass());
     }
-    this.resize();
+    this.resize(true);
   }
-  resize() {
+  resize(force = false) {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, ratio = Math.min(devicePixelRatio || 1, [0.8, 1.25, 2][this.q]) * this.scale * this.opt.res;
+    if (!force && this.w === w && this.h === h && this.ratio === ratio) return;
     this.w = w;
     this.h = h;
-    this.renderer.setPixelRatio(ratio);
+    this.ratio = ratio;
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.composer?.setPixelRatio(ratio);
     this.composer?.setSize(w, h);

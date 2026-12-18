@@ -71,7 +71,7 @@ test("Strecken: keine Überschneidung, Kurven fahrbar", () => {
     if (t.lot) {
       for (const q of t.pts) {
         assert(Math.abs(q.x) < t.lot.w - 6 && Math.abs(q.z) < t.lot.l - 6, "Bot-Runde bleibt auf dem Platz");
-        for (const [x, z, w, l] of t.lot.islands) assert(Math.hypot(Math.max(0, Math.abs(q.x - x) - w), Math.max(0, Math.abs(q.z - z) - l)) > 8, "Abstand zu den Inseln");
+        for (const e of t.lot.islands) assert(P.boxDist(e, q.x, q.z) > 8, `Abstand zu den Inseln bei ${q.x.toFixed()}, ${q.z.toFixed()}: ${P.boxDist(e, q.x, q.z).toFixed(1)}`);
         for (const [x, z, r] of t.lot.rounds) assert(Math.hypot(q.x - x, q.z - z) - r > 3.5, "Abstand zu den Kreiseln");
       }
       continue;

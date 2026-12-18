@@ -1,8 +1,10 @@
 /* Effekte: Reifenqualm, Gummispuren, Funken, Auspuffflammen. Alles in festen Puffern, ohne Müll pro Bild. */
 import * as THREE from "three";
 import { canvasTex } from "./world.js";
+import { onGround } from "./car.js";
 
-const MARKS = 5200, MARK_LEN = 1.35; // Länge eines Musterdurchlaufs in Metern
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const MARK_LEN = 1.35; // Länge eines Musterdurchlaufs in Metern
 /* Abdruck eines breiten Reifens: Längsrippen mit Rillen, Schulterblöcke, dazu Schlieren und Körnung vom Asphalt */
 const treadTex = () => {
   const t = canvasTex(128, 512, (g, w, h) => {
@@ -33,11 +35,45 @@ const treadTex = () => {
   t.wrapS = THREE.ClampToEdgeWrapping;
   return t;
 };
+/* Vier Rauchwolken aus Rauschen. Alpha = Dichte, Rot = Helligkeit bei Licht von oben */
+const puffTex = () => {
+  const N = 256, hash = (x, y, s) => Math.abs((Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453) % 1), ease = (t) => t * t * (3 - 2 * t);
+  const value = (x, y, s) => {
+    const X = Math.floor(x), Y = Math.floor(y), u = ease(x - X), v = ease(y - Y), a = hash(X, Y, s), b = hash(X + 1, Y, s), c = hash(X, Y + 1, s), d = hash(X + 1, Y + 1, s);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
+  const t = canvasTex(N, N, (g) => {
+    const img = g.createImageData(N, N), h = N / 2;
+    for (let c = 0; c < 4; c++) {
+      const D = new Float32Array(h * h);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < h; x++) {
+          const u = (x / h) * 2 - 1, v = (y / h) * 2 - 1;
+          let n = 0;
+          for (let o = 0, f = 2.6, a = 0.5; o < 4; o++, f *= 2.1, a *= 0.5) n += value((u + 3) * f, (v + 3) * f, c * 9 + o) * a;
+          D[y * h + x] = clamp((1.02 - Math.hypot(u, v) * 1.12 - (1 - n * 1.06) * 0.95) * 2.1, 0, 1) * clamp((1 - Math.hypot(u, v)) * 5, 0, 1);
+        }
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < h; x++) {
+          const d = D[y * h + x];
+          // Dichte auf dem Weg nach oben zum Licht
+          let s = 0;
+          for (let k = 1; k <= 7; k++) s += y - k * 4 >= 0 ? D[(y - k * 4) * h + x] : 0;
+          const l = clamp(1 - s * 0.17, 0, 1) * 255, i = ((y + (c > 1 ? h : 0)) * N + x + (c % 2 ? h : 0)) * 4;
+          img.data.set([l, l, l, ease(d) * 255], i);
+        }
+    }
+    g.putImageData(img, 0, 0);
+  }, { srgb: false });
+  return t;
+};
 export class Effects {
   constructor(scene, mood, q, smokiness = 1) {
     this.scene = scene;
-    this.max = q > 1 ? 900 : q > 0 ? 520 : 220;
-    this.rate = (q > 1 ? 1 : q > 0 ? 0.65 : 0.35) * smokiness;
+    this.max = q > 1 ? 2400 : q > 0 ? 1000 : 260;
+    this.rate = (q > 1 ? 1.5 : q > 0 ? 0.8 : 0.35) * smokiness;
+    // Weniger Wolken müssen dichter sein, damit der Drift gleich viel Qualm macht
+    this.dense = q > 1 ? 0.5 : q > 0 ? 0.62 : 0.8;
     this.group = new THREE.Group();
     scene.add(this.group);
     const n = this.max;
@@ -52,27 +88,22 @@ export class Effects {
     g.setAttribute("iPos", this.aPos);
     g.setAttribute("iDat", this.aDat);
     g.instanceCount = n;
-    const puff = canvasTex(128, 128, (c, w, h) => {
-      for (let i = 0; i < 26; i++) {
-        const a = i * 2.4, r = Math.sqrt(i / 26) * 34, s = 24 + (i % 5) * 4, x = w / 2 + Math.cos(a) * r, y = h / 2 + Math.sin(a) * r, l = c.createRadialGradient(x, y, 0, x, y, s);
-        l.addColorStop(0, "rgba(255,255,255,.17)");
-        l.addColorStop(1, "rgba(255,255,255,0)");
-        c.fillStyle = l;
-        c.fillRect(x - s, y - s, s * 2, s * 2);
-      }
-    });
+    const puff = puffTex();
     const smoke = mood === "city" ? [0.42, 0.40, 0.52] : [0.86, 0.80, 0.80];
     this.smokeMat = new THREE.ShaderMaterial({
       uniforms: { map: { value: puff }, tint: { value: new THREE.Color(...smoke) } },
       transparent: true, depthWrite: false,
       vertexShader: `attribute vec3 iPos; attribute vec4 iDat; varying vec2 vUv; varying float vA; varying float vT;
         void main(){ vec4 c=viewMatrix*vec4(iPos,1.); float s=sin(iDat.z),k=cos(iDat.z); vec2 q=mat2(k,-s,s,k)*position.xy*iDat.x;
-          vUv=uv; vA=iDat.y*smoothstep(2.5,11.,-c.z); vT=iDat.w; c.xy+=q; 
+          // Vier verschiedene Wolken im Bild, jede Wolke behält ihre
+          vec2 cell=vec2(mod(float(gl_InstanceID),2.),mod(floor(float(gl_InstanceID)/2.),2.)); vUv=(uv+cell)*.5; vA=iDat.y*smoothstep(2.5,11.,-c.z); vT=iDat.w; c.xy+=q; 
           // Tiefe etwas zur Kamera ziehen: keine harte Schnittkante am Boden
           vec4 n=c; n.z+=iDat.x*.55; vec4 a=projectionMatrix*c,b=projectionMatrix*n; a.z=b.w>.2?b.z/b.w*a.w:a.z;
           gl_Position=iDat.y<=0.?vec4(2.,2.,2.,1.):a; }`,
       fragmentShader: `uniform sampler2D map; uniform vec3 tint; varying vec2 vUv; varying float vA; varying float vT;
-        void main(){ float a=texture2D(map,vUv).a*vA; if(a<.004) discard; gl_FragColor=vec4(tint*vT,a); }`,
+        void main(){ vec4 t=texture2D(map,vUv); float a=t.a*vA; if(a<.004) discard;
+          // Oben hell, unten im eigenen Schatten
+          gl_FragColor=vec4(tint*vT*mix(.42,1.12,t.r),a); }`,
     });
     const m = new THREE.Mesh(g, this.smokeMat);
     m.frustumCulled = false;
@@ -80,7 +111,7 @@ export class Effects {
     this.group.add(m);
 
     // Gummispuren: Ringpuffer aus Vierecken
-    const mg = new THREE.BufferGeometry(), idx = new Uint32Array(MARKS * 6);
+    const MARKS = (this.marks = q > 1 ? 26000 : q > 0 ? 13000 : 6000), mg = new THREE.BufferGeometry(), idx = new Uint32Array(MARKS * 6);
     this.mPos = new THREE.BufferAttribute(new Float32Array(MARKS * 12), 3).setUsage(THREE.DynamicDrawUsage);
     this.mCol = new THREE.BufferAttribute(new Float32Array(MARKS * 16), 4).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < MARKS; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
@@ -89,8 +120,16 @@ export class Effects {
     this.mUv = new THREE.BufferAttribute(new Float32Array(MARKS * 8), 2).setUsage(THREE.DynamicDrawUsage);
     mg.setAttribute("uv", this.mUv);
     mg.setIndex(new THREE.BufferAttribute(idx, 1));
-    const marks = new THREE.Mesh(mg, new THREE.MeshBasicMaterial({ map: (this.tread = treadTex()), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    const marks = new THREE.Mesh(mg, onGround(new THREE.MeshBasicMaterial({ map: (this.tread = treadTex()), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })));
+    // Die ältesten Spuren verblassen, bevor der Ringpuffer sie überschreibt
+    this.uHead = { value: 0 };
+    marks.material.onBeforeCompile = (s) => {
+      s.uniforms.uHead = this.uHead;
+      s.vertexShader = s.vertexShader.replace("void main() {", "uniform float uHead;\nvoid main() {").replace("#include <color_vertex>", `#include <color_vertex>\n vColor.a *= 1. - smoothstep(.75, .99, mod(uHead - floor(float(gl_VertexID) / 4.) + ${MARKS}., ${MARKS}.) / ${MARKS}.);`);
+    };
     marks.frustumCulled = false;
+    // Immer nach Bodenmarkierungen und Lichtflecken zeichnen: sonst wechselt die Reihenfolge je nach Blickwinkel
+    marks.renderOrder = 3;
     this.group.add(marks);
     this.mHead = 0;
 
@@ -157,8 +196,8 @@ export class Effects {
     if (!o) return void (last[i] = { x, z, v: Math.random() });
     const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz);
     if (d > 4) last[i] = { x, z, v: 0 };
-    else if (d > 0.3) {
-      const y = yAt(x, z) + 0.035, nx = (-dz / d) * w, nz = (dx / d) * w, q = [x + nx, y, z + nz, x - nx, y, z - nz];
+    else if (d > 0.5) {
+      const y = yAt(x, z) + 0.05, nx = (-dz / d) * w, nz = (dx / d) * w, q = [x + nx, y, z + nz, x - nx, y, z - nz];
       o.q ||= [o.x + nx, y, o.z + nz, o.x - nx, y, o.z - nz];
       // Deckkraft schwankt leicht, weil der Reifen beim Rutschen springt
       const alpha = ((o.a ?? 0) * 0.45 + a * 0.55) * (0.86 + Math.random() * 0.2), v = o.v + d / MARK_LEN;
@@ -168,7 +207,7 @@ export class Effects {
   }
   quad(o, q, v, a) {
     const m = this.mHead, b = o.a ?? 0;
-    this.mHead = (m + 1) % MARKS;
+    this.mHead = this.uHead.value = (m + 1) % this.marks;
     this.mPos.array.set(o.q, m * 12);
     this.mPos.array.set(q, m * 12 + 6);
     this.mUv.array.set([0, o.v, 1, o.v, 0, v, 1, v], m * 8);
@@ -183,7 +222,7 @@ export class Effects {
     const f = car.fx, sh = Math.sin(s.heading), ch = Math.cos(s.heading), vr = Math.abs(s.slip) * Math.min(1, s.speed / 9);
     const burn = s.speed < 8 && s.wheel > 7 ? Math.min(1, (s.wheel - s.speed) / 9) : 0;
     const k = Math.max(0, Math.min(1, (vr - 0.13) * 2.1)) + burn * 1.5 + (s.off > 0.4 ? 0.25 * Math.min(1, s.speed / 15) : 0);
-    f.acc = Math.min(6, f.acc + k * dt * 62 * this.rate);
+    f.acc = Math.min(8, f.acc + k * dt * 62 * this.rate);
     const W = car.model.info.wheels, wide = Math.min(1, Math.abs(Math.sin(s.slip)) * 1.3);
     // Vorderräder zeichnen nur beim Blockieren und bei viel Winkel mit
     for (let i = 0; i < 4; i++) {
@@ -193,10 +232,13 @@ export class Effects {
     }
     [1, -1].forEach((side) => {
       const x = s.x + ch * W.r.x * side + sh * W.r.z, z = s.z - sh * W.r.x * side + ch * W.r.z, y = yAt(x, z);
-      if (f.acc >= 1) {
+      // Der Reifen wirft den Qualm nach hinten; dichte kleine Wolken am Gummi, die sich ausdehnen
+      const spin = clamp(s.wheel - s.vx * sh - s.vz * ch, 0, 14) * 0.16;
+      while (f.acc >= 1) {
         f.acc -= 1;
-        const j = () => Math.random() - 0.5;
-        this.puff(x + j() * 0.4, y + 0.22, z + j() * 0.4, s.vx * 0.22 + j() * 1.6, 0.7 + Math.random() * 0.9, s.vz * 0.22 + j() * 1.6, 0.7 + Math.random() * 0.7 + k * 0.4, 1.1 + Math.random() * 0.9 + k * 0.5, 0.85 + Math.random() * 0.3);
+        const j = () => Math.random() - 0.5, back = Math.random() * dt;
+        this.puff(x - s.vx * back + j() * 0.3, y + 0.12 + Math.random() * 0.2, z - s.vz * back + j() * 0.3, s.vx * 0.3 - sh * spin + j() * 1.3, 0.35 + Math.random() * 0.8, s.vz * 0.3 - ch * spin + j() * 1.3, 0.45 + Math.random() * 0.45 + k * 0.35, 1.3 + Math.random() * 1.5 + k * 0.8, 0.86 + Math.random() * 0.2);
+        if (Math.random() < 0.5) break;
       }
     });
     // Flamme beim Gaslupfen und mit Nitro
@@ -222,14 +264,18 @@ export class Effects {
         D[i * 4 + 1] = 0;
         continue;
       }
-      const d = Math.exp(-dt * 1.7);
+      const d = Math.exp(-dt * 1.7), w = i * 2.399 + p.age[i] * 1.6;
+      // Langsame Wirbel, warme Luft steigt
+      p.v[i * 3] += Math.sin(w) * 0.9 * dt;
+      p.v[i * 3 + 1] += 0.75 * dt;
+      p.v[i * 3 + 2] += Math.cos(w * 1.13) * 0.9 * dt;
       for (let k = 0; k < 3; k++) {
         p.v[i * 3 + k] *= d;
         p.x[i * 3 + k] += p.v[i * 3 + k] * dt;
       }
-      D[i * 4] = p.size[i] * (1 + 3.4 * Math.sqrt(t));
-      D[i * 4 + 1] = 0.5 * Math.min(1, t * 9) * (1 - t) * (1 - t);
-      D[i * 4 + 2] = i * 1.7 + t * 1.1;
+      D[i * 4] = p.size[i] * (1 + 4.6 * Math.sqrt(t));
+      D[i * 4 + 1] = this.dense * Math.min(1, t * 14) * Math.pow(1 - t, 1.7);
+      D[i * 4 + 2] = Math.sin(i * 1.7) * 0.6 + (i % 2 ? 0.5 : -0.5) * t;
       D[i * 4 + 3] = p.tint[i];
     }
     this.aPos.needsUpdate = this.aDat.needsUpdate = true;

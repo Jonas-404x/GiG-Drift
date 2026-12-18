@@ -584,5 +584,142 @@
    "^Object_10\\|": "exhaust",
    "^Object_20\\|": "dice"
   }
+ },
+ "m3": {
+  "front": -1,
+  "length": 4.49,
+  "tight": true,
+  "wheelF": 1.45,
+  "wheelR": -1.235,
+  "wheelL": 0.73,
+  "wheelZ": 0.315,
+  "frontFromRear": true,
+  "wheelParts": "Alu_ext|tire-low|Brake_|Calipers|Object_(20[79]|22[46]|10[03]|118|121)\\|",
+  "brakeParts": "Brake_|Calipers|Metal_-_Chrome",
+  "thin": {
+   "Object_(109|127|213|230)\\|": 0.3,
+   "Object_(55|57)\\|": 0.14,
+   "Object_(22|24)\\|": 0.3,
+   "Brake_Disc": 0.25,
+   "Object_(103|121|207|224)\\|": 0.3,
+   "Object_(20|28|30|40|26|32)\\|": 0.75,
+   "Object_(154|156|158|184|252)\\|": 0.4
+  },
+  "drop": "Object_(111|113|93|95|215|217|232|234)\\|",
+  "doorParts": "Object_(12|46|129|61|63)\\|",
+  "doorBox": [
+   -0.55,
+   0.86,
+   0.25,
+   1.32,
+   0.5
+  ],
+  "doorHinge": 0.82,
+  "hingeL": 0.82,
+  "hoodParts": "Object_26\\|",
+  "hoodHinge": [
+   0.88,
+   0.92
+  ],
+  "trunkParts": "Object_(34|51)\\|",
+  "trunkHinge": [
+   -1.6,
+   1.03
+  ],
+  "steerParts": "^Object_(186|188)\\|",
+  "roles": [
+   [
+    "Calipers",
+    "caliper"
+   ],
+   [
+    "Car_Paint",
+    "paint"
+   ],
+   [
+    "tire-low",
+    "tyre"
+   ],
+   [
+    "Object_(109|127|213|230)\\|",
+    "rim"
+   ],
+   [
+    "Brake_Disc",
+    "disc"
+   ],
+   [
+    "Object_(151|16)\\|",
+    "lens"
+   ],
+   [
+    "Glass_-_Clear|Glass-clear|glass-simple",
+    "lens"
+   ],
+   [
+    "Object_(129|133|137|149)\\|",
+    "glass"
+   ],
+   [
+    "Metal_-_Chrome",
+    "chrome"
+   ],
+   [
+    "Leather_BK",
+    "seat"
+   ]
+  ],
+  "plain": "."
+ },
+ "lp770": {
+  "front": -1,
+  "length": 4.92,
+  "tight": true,
+  "wheelF": 1.1,
+  "wheelR": -1.31,
+  "wheelL": 0.83,
+  "wheelZ": 0.33,
+  "wheelParts": "Object_(4|5|6|7|8|9|10|14|15|16|18|19|20|21)\\|",
+  "brakeParts": "Material\\.002",
+  "thin": {
+   "Object_(8|19)\\|": 0.06,
+   "Object_(9|20)\\|": 0.1
+  },
+  "drop": "Object_(12|17|23|25|28|29|48|101|105|107)\\|",
+  "doorParts": "Object_(64|65|67|69|70|71|72|73|76|77|79|81|82|83|84|85)\\|",
+  "doorHinge": 0.74,
+  "hingeL": 0.9,
+  "bodyParts": "Object_(3[1-9]|4[0-5]|5[4-8]|6[01])\\|",
+  "steerParts": "^Object_(47|49|50|51|52)\\|",
+  "roles": [
+   [
+    "pneu",
+    "tyre"
+   ],
+   [
+    "Object_(4|14)\\|",
+    "rim"
+   ],
+   [
+    "Material\\.002",
+    "disc"
+   ],
+   [
+    "Object_(92|64|76)\\|",
+    "paint"
+   ],
+   [
+    "Object_(87|99)\\|.*Glass",
+    "lens"
+   ],
+   [
+    "Object_(88|67|79|89)\\|",
+    "glass"
+   ],
+   [
+    "\\|chrome",
+    "chrome"
+   ]
+  ]
  }
 }

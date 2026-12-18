@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildYard } from "./yard.js";
+import { buildTown, cityHeight } from "./city.js";
 
 const TAU = Math.PI * 2;
 export function rng(seed) {
@@ -36,6 +37,7 @@ function noise(g, w, h, n, a, rand) {
 export const MOODS = {
   city: { fog: 0x161029, density: 0.0034, top: "#05040d", mid: "#1b1440", low: "#7a2c64", glow: "#ff6a8a", sun: 0x9db4ff, sunI: 1.1, hemi: [0x5a5fa8, 0x1a1420, 1.15], ground: 0x17151c, exposure: 1.05, envI: 0.85 },
   mountain: { fog: 0x6f5a7e, density: 0.0021, top: "#22305f", mid: "#8a6a9c", low: "#f7a878", glow: "#ffd9a0", sun: 0xffc59a, sunI: 2.6, hemi: [0x98a3d8, 0x3a3b2c, 1.5], ground: 0x3c4a2e, exposure: 1.0, envI: 0.75 },
+  dusk: { fog: 0xa08a96, density: 0.0012, top: "#1d2f63", mid: "#6a6ea6", low: "#f3a67c", glow: "#ffd79a", sun: 0xffb47c, sunI: 3, hemi: [0xb4c0ea, 0x5a4a44, 1.7], ground: 0x55565a, exposure: 1.0, envI: 0.85 },
 };
 
 /* ---------- Himmel: Verlauf, Sterne, Mond/Sonne, dazu dieselbe Szene als Spiegelumgebung ---------- */
@@ -104,10 +106,10 @@ export function makeEnv(renderer, mood, studio = false) {
     s.backgroundIntensity = mood === "city" ? 1.5 : 1.0;
   }
   if (studio || mood === "city") {
-    add(new THREE.PlaneGeometry(2.2, 26), 0xffffff, studio ? 11 : 5, [0, 11, 0]);
-    add(new THREE.PlaneGeometry(22, 1.6), studio ? 0xdfe6ff : 0xff4f9a, studio ? 6 : 6, [13, 4.5, 2]);
-    add(new THREE.PlaneGeometry(22, 1.6), studio ? 0xffe3d0 : 0x35d6ff, studio ? 6 : 6, [-13, 4.5, -2]);
-    add(new THREE.PlaneGeometry(9, 2.2), 0xffb36a, studio ? 2.5 : 4, [2, 3.5, 14]);
+    add(new THREE.PlaneGeometry(2.2, 26), 0xffffff, studio ? 3.6 : 5, [0, 11, 0]);
+    add(new THREE.PlaneGeometry(22, 1.6), studio ? 0xdfe6ff : 0xff4f9a, studio ? 2.2 : 6, [13, 4.5, 2]);
+    add(new THREE.PlaneGeometry(22, 1.6), studio ? 0xffe3d0 : 0x35d6ff, studio ? 2.2 : 6, [-13, 4.5, -2]);
+    add(new THREE.PlaneGeometry(9, 2.2), 0xffb36a, studio ? 1.3 : 4, [2, 3.5, 14]);
     add(new THREE.PlaneGeometry(9, 2.2), 0xc7d4ff, 3, [-2, 3.5, -14]);
   } else add(new THREE.SphereGeometry(1.5, 12, 8), 0xffd9a0, 30, [9, 3.2, 10], false);
   add(new THREE.CircleGeometry(40, 24).rotateX(Math.PI / 2), studio ? 0x0c0c10 : MOODS[mood].ground, studio ? 1 : 0.8, [0, -1.2, 0], false);
@@ -119,6 +121,7 @@ export function makeEnv(renderer, mood, studio = false) {
 
 /* ---------- Höhe ---------- */
 export function makeHeight(track) {
+  if (track.lot?.city) return cityHeight(track);
   if (track.def.mood !== "mountain") return { road: () => 0, at: () => 0, slope: () => 0 };
   const L = track.length,
     road = (at) => {
@@ -251,7 +254,7 @@ const SIGNS = [
   ["タイヤ", "#3affa0", "#ecfff5"], ["深夜営業", "#ffd23a", "#2a1a00"], ["ゲーム", "#4f7bff", "#ffffff"], ["GIG", "#ff3a5e", "#ffffff"], ["薬", "#39ff8a", "#ffffff"], ["走", "#ffffff", "#ff3a5e"],
 ];
 export const FONT = `"Yu Gothic UI","Yu Gothic","Hiragino Sans","Noto Sans JP","Meiryo",sans-serif`;
-function signAtlas() {
+export function signAtlas() {
   // 4 x 3 Felder, jedes hochkant
   return canvasTex(1024, 1536, (g, w, h) => {
     g.fillStyle = "#000";
@@ -381,6 +384,7 @@ export function buildWorld(scene, track, P, q) {
     sun.position.set(x, y, z).addScaledVector(sunDir, 120);
   };
 
+  if (track.lot?.city) return finish(...buildTown({ track, root, add, inst, std, R, M, q, anim, H }));
   if (track.lot) return finish(...buildYard({ track, root, add, inst, std, R, M, q, towers, containers, crane, bridge }));
 
   // Fahrbahn und Rand

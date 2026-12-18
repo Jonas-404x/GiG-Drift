@@ -1,6 +1,7 @@
 /* Garage: Reiter und Bedienelemente fürs Anpassen. Liefert nur HTML, geändert wird in main.js.
    data-pre = zeigt die Auswahl schon beim Überfahren, data-shot = wohin die Kamera dabei schaut. */
 import { PAINTS, RIMS, CAR_IDS } from "./car.js";
+import { icon } from "./icons.js";
 
 const T = window.GiGDriftTune, P = window.GiGDriftPhysics;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -8,12 +9,19 @@ const GLOW = [["Rot", "#ff2a1a"], ["Orange", "#ff7a18"], ["Grün", "#2bff5e"], [
 const FLASH = [["Weiß", "#ffffff"], ["Eisblau", "#8fd0ff"], ["Bernstein", "#ffa024"], ["Blau", "#2a5cff"], ["Violett", "#9a36ff"], ["Rot", "#ff2a1a"]];
 const BAND = [["Rot", "#e8452a"], ["Schwarz", "#121214"], ["Weiß", "#f2f2ee"], ["Blau", "#1d4fb8"], ["Grün", "#1d8a4c"], ["Violett", "#6a2fb0"]];
 
-export const tabsOf = (car) => [["auto", "Auto"], ["lack", "Lack"], ["felgen", "Felgen"], ["fahrwerk", "Fahrwerk"], ...(T.PARTS[car] ? [["teile", "Teile"], ["licht", "Licht"]] : []), ...(T.HAS_PLATE.includes(car) ? [["schild", "Kennzeichen"]] : [])];
+export const tabsOf = (car) => [["auto", "Autos"], ["lack", "Lack"], ["felgen", "Felgen"], ["fahrwerk", "Fahrwerk"], ...(T.PARTS[car] ? [["teile", "Teile"]] : []), ["licht", "Licht"], ...(T.HAS_PLATE.includes(car) ? [["schild", "Schild"]] : [])];
 /* Grundeinstellung der Kamera je Reiter */
 export const SHOT = { felgen: "rim", fahrwerk: "stance", licht: "light", schild: "plate" };
+/* Dasselbe für aufgeklappte Abschnitte; Teile heißen wie ihre Kamerafahrt */
+export const PART_SHOT = { glow: "stance", strobe: "light" };
 
 const colors = (l, label, key, list, none) => `<h2>${label}</h2><div class="swatches" role="radiogroup" aria-label="${label}">${none ? `<button role="radio" class="none" aria-checked="${!l[key]}" aria-label="Ohne" title="Ohne" data-act="look" data-k="${key}" data-v=""></button>` : ""}${list.map(([n, c]) => `<button role="radio" aria-checked="${l[key] === c}" aria-label="${n}" title="${n}" style="--c:${c}" data-act="look" data-k="${key}" data-v="${c}" data-pre></button>`).join("")}
   <label class="own${l[key] && !list.some((e) => e[1] === l[key]) ? " used" : ""}" title="Eigene Farbe" style="--c:${l[key] || "#4a2e25"}"><input type="color" value="${l[key] || "#ff7a18"}" data-in="${key}" aria-label="${label}: eigene Farbe"></label></div>`;
+/* Mehrere zugleich wählbar: Werte stehen mit Komma getrennt im Feld */
+const multi = (l, label, key, list) => `<h2>${label}</h2><div class="chips many" role="group" aria-label="${label}">${list.map(([v, n]) => `<button role="checkbox" aria-checked="${l[key].split(",").includes(v)}" data-act="multi" data-k="${key}" data-v="${v}"><i></i>${n}</button>`).join("")}</div>`;
+/* Aufklappbarer Abschnitt: immer nur einer offen, die Überschrift nennt die aktuelle Wahl */
+const fold = (id, open, name, value, body) => `<section class="fold${id === open ? " on" : ""}"><button class="fold-h" data-act="part" data-v="${id}" aria-expanded="${id === open}"><span>${name}</span><em>${value}</em>${icon("down")}</button>${id === open ? `<div class="fold-b">${body()}</div>` : ""}</section>`;
+const nameOf = (list, v) => list.find((e) => e[0] === v)?.[1] || "";
 const chips = (l, label, key, list) => `<h2>${label}</h2><div class="chips" role="radiogroup" aria-label="${label}">${list.map(([v, n]) => `<button role="radio" aria-checked="${l[key] === v}" data-act="look" data-k="${key}" data-v="${v}" data-pre>${n}</button>`).join("")}</div>`;
 /* Schlüssel der Vorschaubilder: alles, was man dem Teil ansieht */
 const wheelKey = (l, id) => `w|${l.car}|${id}|${l.rim}`;
@@ -21,15 +29,20 @@ const partKey = (l, id) => `p|${l.car}|${id}|${l.finish}|${l.paint}`;
 const tile = (l, key, v, name, pic, shot) => `<button class="tile" role="radio" aria-checked="${l[key] === v}" data-act="look" data-k="${key}" data-v="${v}" data-pre${shot ? ` data-shot="${shot}"` : ""}><span class="pic"${pic ? ` data-pic="${esc(pic)}"` : ""}></span><b>${name}</b></button>`;
 export const slider = (key, label, min, max, step, v, text) => `<label class="slide"><span>${label}</span><output>${text}</output><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" style="--v:${((v - min) / (max - min)) * 100}%" data-in="${key}"></label>`;
 const cm = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + String(Math.abs(v)).replace(".", ",") + " cm", deg = (v) => String(v).replace(".", ",") + "°";
-export const unit = { lift: cm, track: cm, camF: deg, camR: deg };
+export const unit = { lift: cm, track: cm, camF: deg, camR: deg, glowS: (v) => String(v).replace(".", ",") + "×", glowI: (v) => Math.round(v * 100) + " %" };
+export const factsOf = (id) => {
+  const F = P.facts(id);
+  return `${F.ps} PS · ${F.kg.toLocaleString("de-DE")} kg · ${F.rpm.toLocaleString("de-DE")} U/min${F.drive === "Allrad" ? " · Allrad" : ""}`;
+};
+const rims = (l) => ["orig", ...T.WHEELS.filter((w) => w !== "orig" && w !== l.car)];
 
 /* own = Sturz im Modell: [vorne, hinten] in Grad */
-export function tuning(l, tab, own) {
-  if (tab === "auto") return `<div class="cars" role="radiogroup" aria-label="Auto">${CAR_IDS.map((id) => `<button role="radio" aria-checked="${l.car === id}" data-act="car" data-v="${id}"><b>${P.CARS[id].name}</b><small>${P.CARS[id].sub}</small></button>`).join("")}</div>`;
+export function tuning(l, tab, own, open) {
+  if (tab === "auto") return `<div class="cars" role="radiogroup" aria-label="Auto">${CAR_IDS.map((id) => `<button role="radio" aria-checked="${l.car === id}" data-act="car" data-v="${id}"><b>${P.CARS[id].name}</b><small>${P.CARS[id].sub}</small><small class="nums">${factsOf(id)}</small></button>`).join("")}</div>`;
   if (tab === "lack") return colors(l, "Lack", "paint", PAINTS);
   if (tab === "felgen") {
-    const list = ["orig", ...T.WHEELS.filter((w) => w !== "orig" && w !== l.car)];
-    return `<div class="tiles" role="radiogroup" aria-label="Felgen">${list.map((w) => tile(l, "wheel", w, w === "orig" ? "Serie" : "Vom " + P.CARS[w].name.split(" ").pop(), wheelKey(l, w), "rim")).join("")}</div>${colors(l, "Farbe", "rim", RIMS)}`;
+    const list = rims(l);
+    return `<div class="tiles" role="radiogroup" aria-label="Felgen">${list.map((w) => tile(l, "wheel", w, P.CARS[w === "orig" ? l.car : w].rims + (w === "orig" ? " (Serie)" : ""), wheelKey(l, w), "rim")).join("")}</div>${colors(l, "Farbe", "rim", RIMS)}`;
   }
   if (tab === "fahrwerk") {
     const R = T.RANGE, f = l.camF ?? own[0], r = l.camR ?? own[1];
@@ -38,13 +51,19 @@ export function tuning(l, tab, own) {
   }
   if (tab === "teile") {
     const K = T.PARTS[l.car];
-    return chips(l, "Oberfläche", "finish", T.FINISH) + Object.entries(K).map(([k, [name, opts]]) => {
-      if (k === "banner") return chips(l, name, k, opts).replaceAll("data-pre", 'data-pre data-shot="banner" lang="ja"') + (l.banner ? colors(l, "Farbe des Streifens", "bannerC", BAND) : "");
-      return `<h2>${name}</h2><div class="tiles" role="radiogroup" aria-label="${name}">${opts.map(([v, n]) => tile(l, k, v, n, v && partKey(l, v), k)).join("")}</div>`;
-    }).join("");
+    return chips(l, "Material der Teile", "finish", T.FINISH) + `<div class="folds">${Object.entries(K).map(([k, [name, opts]]) => fold(k, open, name, nameOf(opts, l[k]), () => {
+      if (k === "banner") return chips(l, "Schriftzug", k, opts).replaceAll("data-pre", 'data-pre data-shot="banner" lang="ja"') + (l.banner ? colors(l, "Farbe", "bannerC", BAND) : "");
+      return `<div class="tiles" role="radiogroup" aria-label="${name}">${opts.map(([v, n]) => tile(l, k, v, n, v && partKey(l, v), k)).join("")}</div>`;
+    })).join("")}</div>`;
   }
   if (tab === "licht")
-    return colors(l, "Unterboden", "glow", GLOW, true) + chips(l, "Blitzer", "strobe", T.STROBE) + (l.strobe ? chips(l, "Muster", "strobeP", T.PATTERN) + colors(l, "Farbe der Blitzer", "strobeC", FLASH) : "");
+  {
+    const R = T.RANGE, S = T.strobeOf(l.car), two = ["cycle", "split", "flash"].includes(l.glowP), moves = !["still", "split", "rev"].includes(l.glowP);
+    return `<div class="folds">${fold("glow", open, "Unterboden", l.glow ? nameOf(T.GLOWP, l.glowP) : "Aus", () => colors(l, "Farbe", "glow", GLOW, true) + (l.glow ? chips(l, "Ablauf", "glowP", T.GLOWP)
+      + (two ? colors(l, "Zweite Farbe", "glow2", GLOW) : "")
+      + `<div class="slides">${slider("glowI", "Helligkeit", ...R.glowI, 0.5, l.glowI, unit.glowI(l.glowI))}${moves ? slider("glowS", "Tempo", ...R.glowS, 0.5, l.glowS, unit.glowS(l.glowS)) : ""}</div>`
+      + multi(l, "Wo es leuchtet", "glowZ", T.GLOWZ) : ""))}${fold("strobe", open, "Blitzer", l.strobe ? S.filter((e) => l.strobe.split(",").includes(e[0])).map((e) => e[1]).join(", ") : "Aus", () => multi(l, "Einbauort", "strobe", S) + (l.strobe ? chips(l, "Muster", "strobeP", T.PATTERN) + colors(l, "Farbe", "strobeC", FLASH) : ""))}</div>`;
+  }
   const jp = !["orig", "eu"].includes(l.plate), pick = (key, label, list) => `<label class="field"><span>${label}</span><select data-in="${key}">${list.map((v) => `<option${v === l[key] ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
   const text = (key, label, n, num) => `<label class="field"><span>${label}</span><input data-in="${key}" maxlength="${n}" value="${esc(l[key])}" autocomplete="off" spellcheck="false"${num ? ' inputmode="numeric"' : ""}></label>`;
   return chips(l, "Art", "plate", T.PLATES) + (jp ? `<div class="fields">${pick("pArea", "Ort", T.AREAS)}${text("pClass", "Klasse", 3, true)}${pick("pKana", "Zeichen", T.KANA)}${text("pNum", "Nummer", 4, true)}</div>` : l.plate === "eu" ? text("pText", "Kennzeichen", 10) : "");
@@ -56,8 +75,8 @@ export const PRESETS = {
   slammed: { lift: -4, track: 1, camF: 9, camR: 7 },
 };
 /* Was für den offenen Reiter an Bildern gebraucht wird: [Schlüssel, Art, Teil] */
-export function picsFor(l, tab) {
-  if (tab === "felgen") return ["orig", ...T.WHEELS.filter((w) => w !== "orig" && w !== l.car)].map((w) => [wheelKey(l, w), "wheel", w]);
-  if (tab === "teile") return Object.entries(T.PARTS[l.car]).flatMap(([k, [, o]]) => (k === "banner" ? [] : o.filter((e) => e[0]).map(([v]) => [partKey(l, v), "part", v])));
+export function picsFor(l, tab, open) {
+  if (tab === "felgen") return rims(l).map((w) => [wheelKey(l, w), "wheel", w]);
+  if (tab === "teile" && T.PARTS[l.car][open] && open !== "banner") return T.PARTS[l.car][open][1].filter((e) => e[0]).map(([v]) => [partKey(l, v), "part", v]);
   return [];
 }

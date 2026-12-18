@@ -1,7 +1,7 @@
 /* Garage und Menühintergrund: das eigene Auto zum Ansehen. Drehen, heranzoomen, Klappen öffnen, einsteigen. */
 import * as THREE from "three";
 import { canvasTex, makeEnv } from "./world.js";
-import { Car, loadCar, loadKit, loadPiece, EYES } from "./car.js";
+import { Car, loadCar, loadKit, loadPiece, EYES, hasStrobe, BAY_FLASH } from "./car.js";
 
 const { LIGHT } = window.GiGDriftTune;
 
@@ -85,15 +85,19 @@ export class Garage {
     });
     this.sun = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), new THREE.MeshBasicMaterial({ map: sun, transparent: true, fog: false, toneMapped: false }));
     s.add(this.sun);
-    const key = (this.key = new THREE.SpotLight(0xfff0e0, 50, 24, 0.62, 0.8, 1.6));
+    const key = (this.key = new THREE.SpotLight(0xfff0e0, 30, 24, 0.62, 0.8, 1.6));
     key.position.set(3.5, 7, 3);
     key.castShadow = gfx.q > 0;
     key.shadow.mapSize.set(2048, 2048);
+    // The light and parked car do not move with the menu camera. Reuse its shadow map.
+    key.shadow.autoUpdate = false;
+    key.shadow.needsUpdate = true;
+    this.shadowUntil = 2;
     key.shadow.camera.near = 3;
     key.shadow.camera.far = 14;
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.025;
-    const rim = (this.rimLight = new THREE.SpotLight(0xff7a4a, 34, 24, 0.7, 0.9, 1.6));
+    const rim = (this.rimLight = new THREE.SpotLight(0xff7a4a, 18, 24, 0.7, 0.9, 1.6));
     rim.position.set(-5, 4, -5);
     s.add(key, key.target, rim, rim.target, (this.sky = new THREE.HemisphereLight(0xffe2cc, 0x2a1510, 0.4)));
     // Innenraumlicht geht mit den Türen an, die Lampe im Motorraum mit der Haube
@@ -131,11 +135,13 @@ export class Garage {
         this.loading = false;
         this.car?.dispose();
         const c = (this.car = new Car(m, this.look, this.gfx.q));
-        c.beam.visible = false;
+        c.lazy = 2.6; // in Ruhe sieht man die Lampen hochglimmen
+        c.lamps(0, 0, this.lights ? 1 : 0);
         c.turn(0.38);
         for (const n in this.opened) c.open(n, this.opened[n]);
         c.moveFlaps(9);
         this.scene.add(c.group);
+        this.shadowUntil = this.t + 2;
         this.h = c.look.lift / 100 + 0.05;
         this.hv = 0;
         this.onload?.(1);
@@ -254,8 +260,9 @@ export class Garage {
         if (pinch) this.zoom((pinch - d) * 0.012);
         pinch = d;
       } else if (this.inside) {
-        this.head.yaw = clamp(this.head.yaw + dx * 0.0045, -2.4, 2.4);
-        this.head.pitch = clamp(this.head.pitch + dy * 0.0035, -1, 0.7);
+        // Wie der eigene Kopf: Maus nach rechts schaut nach rechts, nach unten schaut nach unten
+        this.head.yaw = clamp(this.head.yaw - dx * 0.0017 * this.sens, -2.4, 2.4);
+        this.head.pitch = clamp(this.head.pitch - dy * 0.0014 * this.sens, -1, 0.7);
       } else {
         // Das Auto folgt der Maus: so viel Winkel, wie der Zeiger auf dem Blech zurücklegt
         const dist = this.cur.dist + this.zoomed, k = clamp((2 * dist * Math.tan((FOV * Math.PI) / 360)) / this.gfx.h / 1.7, 0.0012, 0.0045) * this.sens;
@@ -296,6 +303,7 @@ export class Garage {
     return !!this.car?.flaps[name];
   }
   open(names, on) {
+    this.shadowUntil = this.t + 2;
     for (const n of names) {
       this.opened[n] = on;
       this.car?.open(n, on);
@@ -319,6 +327,7 @@ export class Garage {
   setLook(l) {
     const other = l.car !== this.look.car;
     this.look = { ...l };
+    this.shadowUntil = this.t + 2;
     if (!EYES[l.car]) this.sit(false);
     if (other) return (this.ready = this.load());
     if (this.car?.model.id === l.car) this.car.setLook(l);
@@ -343,15 +352,18 @@ export class Garage {
     // Saallicht: beim Laden gedimmt, zum Tausch kurz aus, dann wieder an
     this.dim += ((this.swap ? 0 : this.loading ? 0.3 : 1) - this.dim) * (1 - Math.exp(-dt * (this.swap ? 16 : 5)));
     if (this.swap && this.dim < 0.05) this.swap();
-    this.key.intensity = 50 * this.dim;
-    this.rimLight.intensity = 34 * (0.25 + 0.75 * this.dim);
+    this.key.intensity = 30 * this.dim;
+    this.rimLight.intensity = 18 * (0.25 + 0.75 * this.dim);
     this.sky.intensity = 0.4 * this.dim;
     this.scene.environmentIntensity = 0.04 + 0.51 * this.dim;
     const car = this.car;
     if (car) {
       car.moveFlaps(dt);
+      car.rpm = this.rpm || 0;
       car.signals(this.li, dt);
       car.lamps(0, 0, this.li & LIGHT.high ? 2 : this.lights ? 1 : 0);
+      car.shine();
+      car.dash?.step({ rpm: this.revs || 0, speed: 0, gear: 0, li: this.lights ? this.li | LIGHT.head : this.li, on: !!this.revs, hand: !!this.revs }, dt, this.in > 0.02);
       // Neue Höhe: das Auto federt sichtbar ein, die Würfel schwingen mit
       const want = car.look.lift / 100, n = Math.min(dt, 0.05);
       this.hv += ((want - this.h) * 120 - this.hv * 11) * n;
@@ -368,7 +380,7 @@ export class Garage {
     this.in += (this.inside - this.in) * (1 - Math.exp(-dt * 6));
     const flap = (n) => this.car?.flaps[n]?.now || 0;
     this.cabin.intensity = 0.55 * Math.max(flap("door_l"), flap("door_r"), this.in);
-    this.bay.intensity = 0.8 * flap("hood") + (["bay", "all"].includes(car?.look.strobe) ? Math.max(...car.flash) * 5 : 0);
+    this.bay.intensity = 0.8 * flap("hood") + (car && hasStrobe(car.look, "bay") ? Math.max(...car.flash) * BAY_FLASH : 0);
     this.bay.color.set(car && Math.max(...car.flash) ? car.look.strobeC : 0xfff2e0);
 
     const c = this.camera, w = this.gfx.w, h = this.gfx.h, wide = w > 820 && w > h;
@@ -386,19 +398,28 @@ export class Garage {
     c.lookAt(aim);
     c.fov = FOV + 32 * this.in;
     // Platz für das Menü: links auf breiten, unten auf schmalen Bildschirmen
-    if (wide) c.setViewOffset(w, h, -w * 0.16, 0, w, h);
-    else c.setViewOffset(w, h, 0, h * 0.27, w, h);
+    if (this.viewW !== w || this.viewH !== h) {
+      this.viewW = w; this.viewH = h;
+      if (wide) c.setViewOffset(w, h, -w * 0.16, 0, w, h);
+      else c.setViewOffset(w, h, 0, h * 0.27, w, h);
+    } else if (Math.abs(c.fov - (this.lastFov || 0)) > 0.001) c.updateProjectionMatrix();
+    this.lastFov = c.fov;
     // Vom Fahrersitz aus steht die Sonne vor der Haube
     const front = this.in > 0.5;
     this.sun.position.set(front ? 0 : -Math.sin(yaw) * 6.5, 1.75, front ? 9 : -Math.cos(yaw) * 6.5);
     this.sun.rotation.y = front ? Math.PI : yaw;
-    if (this.todo.length) this.snap();
+    if (this.todo.length && this.t >= (this.nextSnap || 0)) { this.snap(); this.nextSnap = this.t + 0.075; }
+    const stamp = car ? [car.body.position.y, ...Object.values(car.flaps).map(f => f.now)].map(v => Math.round(v * 2000)).join(",") : "";
+    if (this.t < this.shadowUntil || stamp !== this.shadowStamp || this.revs) this.key.shadow.needsUpdate = true;
+    this.shadowStamp = stamp;
     this.gfx.render(dt);
   }
   dispose() {
     this.dead = true;
     this.ac.abort();
     this.car?.dispose();
+    this.key.shadow.dispose();
+    this.scene.traverse(o => { if (!o.isMesh) return; o.geometry?.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.map?.dispose(); m.roughnessMap?.dispose(); m.dispose(); } });
     this.env.dispose();
   }
 }

@@ -14,7 +14,7 @@ function roster(ids, people) {
   return ids.map((id) => {
     if (!G.isBot(id)) return { ...people.find((p) => p.id === id), bot: false };
     const n = Number(id.slice(4)) - 1;
-    return { id, name: G.BOTS[n % G.BOTS.length], look: BOT_LOOKS[n % BOT_LOOKS.length], bot: true };
+    return { id, name: G.BOTS[n % G.BOTS.length], look: { ...BOT_LOOKS[n % BOT_LOOKS.length], car: G.BOT_CARS[n % G.BOT_CARS.length] }, bot: true };
   });
 }
 
@@ -23,7 +23,7 @@ export class LocalSession {
     this.online = false;
     this.clock = 0;
     this.startsAt = countdown;
-    this.state = G.init(players.map((p) => p.id), countdown, { settings: { drift: settings }, looks: {} });
+    this.state = G.init(players.map((p) => p.id), countdown, { settings: { drift: settings }, looks: Object.fromEntries(players.map((p) => [p.id, p.look])) });
     this.track = this.state.track;
     this.meta = G.meta(this.state);
     this.humans = players.map((p) => p.id);
@@ -139,7 +139,7 @@ export class OnlineSession {
     if (known.length !== this.cars.size || known.some((id) => !this.cars.has(id))) {
       this.roster = roster(known, this.round.roster);
       for (const id of this.cars.keys()) if (!known.includes(id)) (this.cars.delete(id), this.off.delete(id));
-      for (const id of known) if (!this.cars.has(id)) this.cars.set(id, { car: "s15", off: 0, ...players[id], hit: 0 });
+      for (const id of known) if (!this.cars.has(id)) this.cars.set(id, { off: 0, ...players[id], hit: 0 });
     }
     if (this.cars.has(this.net.id)) this.gotFirst();
   }
@@ -166,7 +166,7 @@ export class OnlineSession {
   }
   reconcile(p, at) {
     const N = Math.floor((at - this.startsAt) / STEP), v = this.cars.get(this.net.id);
-    this.me = { ...P.newCar({}), ...p, car: "s15", hit: 0 };
+    this.me = { ...P.newCar({}), ...p, hit: 0 };
     while (this.hist.length && this.hist[0].n <= N) this.hist.shift();
     if (!this.hist.length) this.n = Math.max(this.n, N);
     for (const h of this.hist) P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + h.n * STEP);
@@ -186,7 +186,7 @@ export class OnlineSession {
     if (own) {
       const at = now + this.lead() - this.startsAt, target = Math.floor(at / STEP);
       if (target - this.n > 30) (this.n = target - 1), (this.hist.length = 0);
-      this.me ??= { ...P.newCar({}), ...p, car: "s15" };
+      this.me ??= { ...P.newCar({}), ...p };
       let hit = 0;
       while (this.n < target) {
         this.n++;

@@ -22,9 +22,13 @@ test("Tuning: Grenzen, unbekannte Teile, fremde Autos", () => {
   assert.equal(l.pNum, "1234");
   assert.equal(l.pArea, "品川");
   assert.equal(l.pText, "BAB 1");
+  assert.equal(l.strobe, "head,bay,grill");
+  assert.equal(T.clean({ strobe: "grill,head,quatsch" }, "s15").strobe, "head,grill");
+  assert.equal(T.clean({ strobe: "" }, "s15", { strobe: "bay" }).strobe, "");
+  assert.deepEqual([T.clean({ glowZ: "" }, "rx7").glowZ, T.clean({ glowP: "x", glowS: 99 }, "rx7").glowP, T.clean({ glowS: 99 }, "rx7").glowS], [T.BASE.glowZ, "still", 3]);
   // Teile gibt es vorerst nur für den S15, Felgen und Fahrwerk für alle
   const r = T.clean({ wing: "wing_gt", strobe: "all", plate: "jp", wheel: "ae86", lift: -2 }, "rx7");
-  assert.deepEqual([r.wing, r.strobe, r.plate, r.wheel, r.lift], ["", "", "orig", "ae86", -2]);
+  assert.deepEqual([r.wing, r.strobe, r.plate, r.wheel, r.lift], ["", "head", "orig", "ae86", -2]);
   // Leeres Aussehen (etwa aus GiG Games) ist der Serienzustand
   assert.deepEqual(T.clean({}, "s15"), T.BASE);
 });

@@ -9,8 +9,8 @@
 <style>
 /* Ladebild: steht schon, bevor irgendetwas anderes da ist. Ein driftendes Auto zieht zwei Reifenspuren als Balken. */
 body { background: #140c0a; margin: 0; }
-#load { position: fixed; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; background: #140c0a; color: #f6ead9; font: 500 16px/1.4 "IBM Plex Sans", system-ui, sans-serif; opacity: 0; visibility: hidden; transition: opacity .42s, visibility .42s; overflow: hidden; }
-#load.on { opacity: 1; visibility: visible; transition-duration: .12s; }
+#load { position: fixed; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; background: #140c0a; color: #f6ead9; font: 500 16px/1.4 "IBM Plex Sans", system-ui, sans-serif; opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s; overflow: hidden; }
+#load.on { opacity: 1; visibility: visible; transition-duration: .32s; }
 #load::before { content: ""; position: absolute; left: 50%; top: 50%; width: min(62vmin, 520px); aspect-ratio: 1; translate: -50% -62%; border-radius: 50%; background: linear-gradient(#f2683c, #dd3b22 55%, #8e1d14); }
 #load b { position: relative; font-size: clamp(48px, 9vmin, 92px); line-height: 1; font-weight: 700; font-style: italic; letter-spacing: -.045em; }
 #load .road { position: relative; width: min(620px, 84vw); height: 92px; margin-top: 8vmin; }
@@ -45,7 +45,7 @@ body { background: #140c0a; margin: 0; }
   <div class="t-r"><button data-t="nitro">Nitro</button><button data-t="hand">Drift</button><button data-t="brake">Bremse</button><button data-t="gas" class="gas">Gas</button></div>
 </div>
 <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
-<div id="ui"><main id="panel"></main><div id="tools" role="toolbar" aria-label="Auto ansehen" hidden></div></div>
+<div id="ui"><main id="panel"></main><div id="tools" role="toolbar" aria-label="Auto ansehen" hidden></div><button id="sit" data-act="sit" hidden></button></div>
 <div id="ring" role="status" aria-label="Auto wird geladen"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle class="go" cx="60" cy="60" r="50" pathLength="1"/></svg></div>
 <div id="fps" hidden></div>
 <div id="toast" role="status"></div>

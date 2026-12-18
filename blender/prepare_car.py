@@ -21,7 +21,30 @@ rx = lambda k: re.compile(cfg[k]) if cfg.get(k) else None
 tag = lambda o, m: o.name + "|" + (m.name if m else "-")
 
 drop = rx("drop")
-pts = [o.matrix_world @ Vector(c) for o in objs if not any(drop and drop.search(tag(o, m)) for m in o.data.materials) or not cfg.get("boundsSkipDropped") for c in o.bound_box]
+# Sehr feine Netze ausdünnen: cars.json "thin" = {Muster: Anteil}
+for pat, f in cfg.get("thin", {}).items():
+    for o in objs:
+        if re.search(pat, tag(o, o.data.materials[0] if o.data.materials else None)):
+            d = o.modifiers.new("thin", "DECIMATE")
+            d.ratio = f
+            d.use_collapse_triangulate = True
+            bpy.context.view_layer.objects.active = o
+            with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
+                bpy.ops.object.modifier_apply(modifier="thin")
+# Echtes Glas mit Lichtbrechung kostet im Browser ein zweites Bild der Szene: weglassen
+for m in bpy.data.materials:
+    for n in list(m.node_tree.nodes) if m.node_tree else []:
+        # Reine Werkstoff-Farben: "plain" wirft die Texturen dieser Materialien weg
+        if n.type == "TEX_IMAGE" and cfg.get("plain") and re.search(cfg["plain"], m.name):
+            m.node_tree.nodes.remove(n)
+            continue
+        if n.type == "BSDF_PRINCIPLED":
+            for k in ("Transmission Weight", "Transmission"):
+                if k in n.inputs:
+                    n.inputs[k].default_value = 0
+                    for l in list(n.inputs[k].links):
+                        m.node_tree.links.remove(l)
+pts = [o.matrix_world @ Vector(c) for o in objs if not any(drop and drop.search(tag(o, m)) for m in o.data.materials) or not cfg.get("boundsSkipDropped") for c in ([v.co for v in o.data.vertices] if cfg.get("tight") else o.bound_box)]
 lo = [min(p[i] for p in pts) for i in range(3)]
 hi = [max(p[i] for p in pts) for i in range(3)]
 ax = 0 if hi[0] - lo[0] > hi[1] - lo[1] else 1

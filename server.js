@@ -38,11 +38,12 @@ function createServer() {
   const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 64 * 1024, perMessageDeflate: false });
   const PUB = path.join(__dirname, "public"), THREE = path.join(__dirname, "node_modules/three");
   app.disable("x-powered-by");
+  require("./account-proxy").mountAccounts(app);
   app.get("/health", (q, r) => r.json({ ok: true }));
   app.use("/vendor/three/build", express.static(path.join(THREE, "build"), { maxAge: "1d" }));
   app.use("/vendor/three/addons", express.static(path.join(THREE, "examples/jsm"), { maxAge: "1d" }));
-  // Modelle und Schriften ändern sich selten, der Rest wird bei jedem Besuch auf Neuigkeiten geprüft
-  for (const d of ["models", "fonts"]) app.use("/" + d, express.static(path.join(PUB, d), { maxAge: "1d" }));
+  // Schriften ändern sich nie. Der Rest, auch die Modelle, wird bei jedem Besuch auf Neuigkeiten geprüft (ETag, sonst 304)
+  app.use("/fonts", express.static(path.join(PUB, "fonts"), { maxAge: "1d" }));
   app.use(express.static(PUB));
 
   const rooms = new Map();
@@ -65,7 +66,7 @@ function createServer() {
   // Wer einer laufenden Session beitritt, fährt sofort mit
   function board(room, p, now) {
     const r = room.round;
-    if (!r || !GAME.join(r.state, p.id, now)) return;
+    if (!r || !GAME.join(r.state, p.id, now, p.look)) return;
     r.roster.push(entry(p));
     r.connected.add(p.id);
     r.controls[p.id] = IDLE();
@@ -122,6 +123,21 @@ function createServer() {
         }
       });
     const fail = (error) => ({ ok: false, error });
+    let authenticating = false, lastAuth = 0;
+    socket.on("account:login", async (d, ack) => {
+      if (typeof ack !== "function") return;
+      if (getRoom() || authenticating) return ack(fail("Bitte zuerst die Lobby verlassen."));
+      if (Date.now() - lastAuth < 1500) return ack(fail("Bitte kurz warten."));
+      lastAuth = Date.now(); authenticating = true;
+      socket.data.account = null;
+      try {
+        const p = await require("./account-proxy").verifyPlayer(d?.token);
+        if (getRoom() || !socket.connected) return ack(fail("Anmeldung unterbrochen."));
+        socket.data.account = p; ack({ ok: true });
+      } catch (e) { ack(fail(e.message || "Kontodienst nicht erreichbar.")); }
+      finally { authenticating = false; }
+    });
+    on("account:logout", () => { if (getRoom() || authenticating) return fail("Bitte zuerst die Lobby verlassen."); socket.data.account = null; });
     function leave() {
       const room = getRoom();
       code = null;
@@ -142,7 +158,7 @@ function createServer() {
     function enter(room, d, now) {
       code = room.code;
       socket.join(code);
-      room.players.set(socket.id, { id: socket.id, name: text(d.name, 14) || "Fahrer", look: cleanLook(d.look, LOOK) });
+      room.players.set(socket.id, { id: socket.id, name: socket.data.account?.username || text(d.name, 14) || "Fahrer", look: cleanLook(d.look, LOOK) });
       room.settings = cleanSettings({}, room.settings, room.players.size);
       board(room, room.players.get(socket.id), now);
       push(room);
@@ -155,7 +171,7 @@ function createServer() {
       let c;
       do c = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
       while (rooms.has(c));
-      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "yard", bots: 3, level: 1, collisions: true }, 1), players: new Map(), round: null };
+      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "city", bots: 3, level: 1, collisions: true }, 1), players: new Map(), round: null };
       rooms.set(c, room);
       return enter(room, d, now);
     });
@@ -171,7 +187,7 @@ function createServer() {
     on("me", (d) => {
       const p = getRoom()?.players.get(socket.id);
       if (!p) return fail("Keine Lobby.");
-      if (d.name !== undefined) p.name = text(d.name, 14) || p.name;
+      if (d.name !== undefined && !socket.data.account) p.name = text(d.name, 14) || p.name;
       if (d.look) p.look = cleanLook(d.look, p.look);
       push(getRoom());
     });
