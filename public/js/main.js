@@ -10,7 +10,7 @@ import { trackPath } from "./hud.js";
 import { audio } from "./engine-audio.js";
 import { Music } from "./music.js";
 import { Bench } from "./bench.js";
-import { TABS, DEFAULT_OPT, readOpt, raceOpt, CREDITS } from "./options.js";
+import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS } from "./options.js";
 import { tuning, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
 import { icon } from "./icons.js";
 import { DriftAccount } from "./account.js";
@@ -145,7 +145,13 @@ function newGarage() {
   };
   garage.sens = opt.garage;
 }
-let booted = false;
+let booted = false, garageDirty = false;
+const presetName = () => ["Niedrig", "Mittel", "Hoch"][gfx.q];
+const graphicsLabel = () => opt.quality === "auto" ? "Auto · " + presetName() : presetName();
+function renderInfo() {
+  const size = gfx.canvas.width + " × " + gfx.canvas.height + " px";
+  return size + (gfx.auto ? " · Auto (" + presetName() + ")" : " · " + presetName());
+}
 
 /* ---------- Bausteine ---------- */
 const ICON = { back: icon("back"), next: icon("next"), copy: icon("copy") };
@@ -170,6 +176,12 @@ function driveSettings(d, maxBots) {
 /* Eine Zeile der Einstellungen; was erst ab der nächsten Runde gilt, fehlt während der Fahrt */
 function optRow([k, label, type, ...a]) {
   if (race && a.at(-1) === "menu") return "";
+  if (k === "quality") return `<div class="pickrow presets">
+    <strong>${label}</strong>
+    <div class="chips" role="radiogroup" aria-label="Grafik-Preset">${a[0].map(([v,n])=>`<button role="radio" aria-checked="${opt.quality===v}" data-act="optpick" data-k="quality" data-v="${v}">${n}</button>`).join("")}</div>
+    <output id="render-info">${renderInfo()}</output>
+    <small>${gfx.auto ? "Auto passt die Auflösung an die Bildrate an." : "Die Auflösung bleibt auf dem eingestellten Wert."}</small>
+    </div>`;
   if (type === "toggle") return toggle(label, "opt", opt[k], k);
   if (type === "range") return slider("opt:" + k, label, a[0], a[1], a[2], opt[k], a[3](opt[k]));
   return `<div class="pickrow"><span>${label}</span><div class="chips" role="radiogroup" aria-label="${label}">${a[0].map(([v, n]) => `<button role="radio" aria-checked="${opt[k] === v}" data-act="optpick" data-k="${k}" data-v="${v}">${n}</button>`).join("")}</div></div>`;
@@ -182,7 +194,7 @@ const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Auto
   <h2>Automodelle</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>`;
 
 const SCREENS = {
-  home: () => `<div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div>
+  home: () => `<div class="home-title"><div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div><button class="graphics-link" data-act="graphics">${icon("grafik")}<span>Grafik<small>${graphicsLabel()}</small></span></button></div>
     <nav class="gates">${[["solo", "Einzelspieler", "Frei driften, mit oder ohne Bots", "big"], ["local", "Splitscreen", "Zu zweit bis viert", ""], ["online", "Online", "Lobby mit Freunden", ""], ["garage", "Garage", "Autos ansehen und umbauen", "big low"]]
       .map(([a, t, s, c]) => `<button class="gate ${c}" data-act="go" data-v="${a}"><img src="img/${a}.webp" alt="" decoding="async"><span><b>${t}</b><small>${s}</small></span></button>`).join("")}</nav>
     <button class="row solo account-entry" data-act="account"><span>${account.profile ? esc(account.profile.username) : "GiG-Konto"}</span><small>${account.profile ? "Konto verwalten" : "Anmelden"}</small></button>
@@ -225,7 +237,7 @@ const SCREENS = {
     const on = race?.session.online, host = on && net.room?.hostId === net.id;
     const b = (a, i, t, v = "") => `<button data-act="${a}" data-v="${v}">${icon(i)}<span>${t}</span></button>`, me = race?.session.humans.length === 1 && race.session.info(race.session.humans[0]);
     return `<div class="stop"><h1>${on ? "Menü" : "Pause"}</h1><p>${race?.session.track.def.name || ""}${me ? ` · ${Math.round(me.score || 0).toLocaleString("de-DE")} Punkte` : ""}</p></div>
-      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
+      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("graphics", "grafik", "Grafik · " + graphicsLabel())}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
       <aside>${race?.session.humans.length > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</aside>`;
   },
 };
@@ -241,6 +253,7 @@ function show(name) {
   ui.className = !name ? "" : race ? "over" : "menu";
   document.body.classList.toggle("held", !!race && !!name);
   ui.dataset.screen = name;
+  document.body.classList.toggle("preview-graphics", name === "settings" && setTab === "grafik");
   p.innerHTML = name ? SCREENS[name]() : "";
   if (same) {
     if ($(".scroll", p)) {
@@ -350,6 +363,7 @@ async function run(make, devices) {
 function endRace() {
   race?.dispose();
   race = null;
+  if (garageDirty) { newGarage(); garageDirty = false; }
   input.active = false;
   document.body.classList.remove("touching", "held");
 }
@@ -474,13 +488,23 @@ function look(p) {
 }
 /* Einstellungen anwenden */
 function setOpt(k, v) {
-  opt[k] = v;
+  if (k === "quality") selectQuality(opt,v);
+  else opt[k] = v;
   store();
   if (["quality", "shadows"].includes(k)) {
+    const old = gfx.q;
     applyGfx();
-    newGarage();
-    garage.show(true);
-    garage.shot = "race";
+    if (race) {
+      garageDirty = true;
+      if (gfx.q !== old) race.refreshQuality().catch(e => {
+        console.error(e);
+        toast("Fahrzeugdetails konnten nicht nachgeladen werden.");
+      });
+    } else {
+      newGarage();
+      garage.show(true);
+      garage.shot = "race";
+    }
   } else if (["res", "bloom"].includes(k)) {
     Object.assign(gfx.opt, { res: opt.res, bloom: opt.bloom });
     k === "res" ? gfx.resize() : gfx.build();
@@ -498,10 +522,12 @@ function setOpt(k, v) {
 /* ---------- Bedienung ---------- */
 const ACT = {
   account: () => account.open(),
+  graphics: () => { from = screen; setTab = "grafik"; show("settings"); },
   go: (b) => {
     const v = b.dataset.v;
     if (v === "solo" || v === "local") mode = v;
     if (v === "garage" || v === "settings") from = screen;
+    if (v === "settings") setTab = "grafik";
     show(v);
   },
   back: () => {
@@ -743,6 +769,10 @@ function loop(t) {
   last = t;
   if (fpsT > 500) {
     if (opt.fps) $("#fps").textContent = Math.round((fpsN * 1000) / fpsT) + " FPS";
+    if (screen === "settings" && setTab === "grafik") {
+      const out = $("#render-info"), value = renderInfo();
+      if (out && out.textContent !== value) out.textContent = value;
+    }
     fpsN = fpsT = 0;
   }
   const st = race && input.pads().some((p) => p.buttons[9]?.pressed);

@@ -3,7 +3,7 @@
 const pct = (v) => Math.round(v * 100) + " %";
 export const TABS = {
   grafik: ["Grafik", [
-    ["quality", "Qualität", "pick", [["auto", "Automatisch"], ["0", "Niedrig"], ["1", "Mittel"], ["2", "Hoch"]], "menu"],
+    ["quality", "Grafik-Preset", "pick", [["auto", "Automatisch"], ["0", "Niedrig"], ["1", "Mittel"], ["2", "Hoch"]]],
     ["res", "Auflösung", "range", 0.5, 1, 0.05, pct],
     ["bloom", "Leuchten um Lichter", "toggle"],
     ["shadows", "Schatten", "toggle", "menu"],
@@ -57,10 +57,16 @@ const ROW = Object.fromEntries(Object.values(TABS).flatMap(([, l]) => l.map((r) 
 export function readOpt(s) {
   const o = { ...DEFAULT_OPT };
   for (const k in o) {
-    const v = s?.[k], r = ROW[k];
+    const v = k === "quality" && typeof s?.[k] === "number" ? String(s[k]) : s?.[k], r = ROW[k];
     if (r[2] === "toggle" ? typeof v === "boolean" : r[2] === "pick" ? r[3].some((e) => e[0] === v) : typeof v === "number" && v >= r[3] && v <= r[4]) o[k] = v;
   }
   return o;
+}
+export function selectQuality(options, value) {
+  if (!ROW.quality[3].some(([key]) => key === value)) return;
+  options.quality = value;
+  // Ein früherer 50-%-Regler darf ein frisch gewähltes Preset nicht unscharf lassen.
+  options.res = 1;
 }
 /* Form, die die Fahrt erwartet */
 export const raceOpt = (o) => ({

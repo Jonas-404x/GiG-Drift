@@ -375,3 +375,24 @@ nav .gate:active { translate: 0 4px; scale: 1; box-shadow: 0 1px 0 #0c0706; }
 .drift-account .err:empty { display: none; }
 @media (max-height: 760px) { #ui[data-screen="home"] #panel { gap: 8px; overflow-y: auto; justify-content: flex-start; } }
 
+
+/* Grafik ist in der Startansicht und während der Fahrt erreichbar. */
+.home-title { display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none; }
+.home-title h1 { white-space:nowrap; font-size:clamp(38px,5vw,63px); }
+.graphics-link { display:flex; align-items:center; gap:9px; padding:11px 15px; background:var(--fill); border:1px solid var(--line); border-radius:15px; font-size:16px; font-weight:700; text-align:left; }
+.graphics-link svg { width:24px; height:24px; color:var(--red); }
+.graphics-link small { display:block; font-size:12px; font-weight:500; color:var(--soft); white-space:nowrap; }
+.graphics-link:hover, .graphics-link:focus-visible { background:var(--fill-2); outline:2px solid var(--red); }
+#ui[data-screen="home"] #panel { overflow-y:auto; justify-content:safe center; }
+.presets .chips { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.presets .chips button { padding:0 6px; min-height:42px; }
+.presets .chips [aria-checked="true"] { color:#fff; background:var(--red); }
+.presets output { font:600 14px/1.5 "IBM Plex Mono",monospace; padding-top:4px; }
+.presets small { font-size:14px; color:var(--soft); }
+body.held.preview-graphics #game { filter:none; }
+.over[data-screen="pause"] #panel { overflow-y:auto; justify-content:safe center; }
+@media (max-width:510px) {
+  .home-title h1 { font-size:clamp(29px,9vw,44px); }
+  .graphics-link { padding:8px 11px; }
+  .graphics-link svg { display:none; }
+}

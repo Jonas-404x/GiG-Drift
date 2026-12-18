@@ -64,7 +64,7 @@ export class Gfx {
     this.resize(true);
   }
   resize(force = false) {
-    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, ratio = Math.min(devicePixelRatio || 1, [0.8, 1.25, 2][this.q]) * this.scale * this.opt.res;
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, ratio = Math.min(devicePixelRatio || 1, [0.8, 1.5, 2][this.q]) * this.scale * this.opt.res;
     if (!force && this.w === w && this.h === h && this.ratio === ratio) return;
     this.w = w;
     this.h = h;
@@ -160,7 +160,7 @@ export class Gfx {
       this.capped = false;
       return this.resize();
     }
-    const floor = view?.minScale ?? 0.5;
+    const floor = view?.minScale ?? (this.q > 0 ? 0.85 : 0.5);
     if (avg > 1 / 46 && this.scale > floor && !this.capped) {
       if (!before) this.from = this.scale;
       this.trial = avg;

@@ -175,6 +175,7 @@ export class Race {
     await pause();
     const scene = (this.scene = new THREE.Scene()), mood = S.track.def.mood;
     r.toneMappingExposure = MOODS[mood].exposure;
+    this.sceneQuality = q;
     this.world = buildWorld(scene, S.track, P, q);
     this.env = makeRaceEnv(r, mood, q);
     scene.environment = this.env.background.texture;
@@ -322,6 +323,36 @@ export class Race {
     }
     this.cones?.update(dt, list.map((l) => l.s));
     this.world.update(this.t, this.views[0].camera);
+  }
+  // Nur die Darstellung wechseln. Physik, Session, Kamera und Punkte bleiben bestehen.
+  async refreshQuality() {
+    const {q,renderer}=this.gfx, S=this.session, request=Symbol();
+    this.qualityRequest=request;
+    const drivers=S.humans.map(id=>this.cars.get(id)).filter(Boolean);
+    const models=await Promise.all(drivers.map(c=>this.model(c.entry)));
+    if (this.dead || request!==this.qualityRequest || this.sceneQuality===q) return;
+    const changeDetail=(this.sceneQuality===0)!==(q===0);
+    const oldEnv=this.env;
+    if(changeDetail) {
+      this.env=makeRaceEnv(renderer,S.track.def.mood,q);
+      this.scene.environment=this.env.background.texture;
+    }
+    this.world.dispose();
+    this.world=buildWorld(this.scene,S.track,P,q);
+    this.world.update(this.t,this.views[0].camera);
+    for(const v of this.views) v.minScale=q > 0 ? .8 : .5;
+    if(changeDetail) {
+      drivers.forEach((car,i)=>{
+        const id=car.entry.id,s=S.cars.get(id);
+        if(!s || this.cars.get(id)!==car) return;
+        this.remove(id);
+        this.add(car.entry,models[i]);
+        this.cars.get(id).update(s,0,this.ground(s));
+      });
+      oldEnv.vehicle?.dispose();
+      oldEnv.background.dispose();
+    }
+    this.sceneQuality=q;
   }
   /* Einstellungen während der Fahrt ändern */
   setOpt(opt) {

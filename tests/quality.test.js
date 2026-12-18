@@ -51,3 +51,43 @@ test("Auflösungsautomatik hält die Untergrenze und erholt sich bei stabiler Bi
   frames(25,8);
   assert.equal(g.scale,1);
 });
+
+test("Presets bleiben im Pausenmenü sichtbar und setzen die Auflösung zurück",async()=>{
+  const {TABS,readOpt,selectQuality}=await import("../public/js/options.js");
+  const preset=TABS.grafik[1].find(([k])=>k==="quality");
+  assert.ok(!preset.includes("menu"));
+  assert.deepEqual(preset[3].map(([v])=>v),["auto","0","1","2"]);
+  const opt=readOpt({quality:1,res:.5});
+  assert.equal(opt.quality,"1");
+  for(const [key] of preset[3]){
+    opt.res=.5;
+    selectQuality(opt,key);
+    assert.equal(opt.res,1);
+    assert.deepEqual(readOpt(JSON.parse(JSON.stringify(opt))),opt);
+  }
+});
+
+test("Grafikwechsel in der Pause erhält Session und Kameras",async t=>{
+  const THREE=await import("three"),P=require("../public/shared/drift-physics");
+  global.window={GiGDriftTune:require("../public/shared/drift-tune"),GiGDriftPhysics:P};
+  const ctx=new Proxy({measureText:()=>({width:42})},{get:(target,k)=>target[k]||(()=>ctx)});
+  global.document={createElement:()=>({getContext:()=>ctx})};
+  t.after(()=>{delete global.window;delete global.document});
+  const {Race}=await import("../public/js/race.js");
+  const {buildWorld}=await import("../public/js/world.js");
+  const camera=new THREE.PerspectiveCamera(),session={track:P.makeTrack("city"),humans:["a"],paused:true};
+  const race=new Race({gfx:{q:2},session});
+  race.views=[{camera}];
+  race.sceneQuality=1;
+  race.scene=new THREE.Scene();
+  race.world=buildWorld(race.scene,session.track,P,1);
+  const old=race.world;
+  await race.refreshQuality();
+  assert.equal(race.session,session);
+  assert.equal(session.paused,true);
+  assert.equal(race.views[0].camera,camera);
+  assert.equal(race.sceneQuality,2);
+  assert.ok(race.scene.children.includes(race.world.root));
+  assert.equal(old.root.parent,null);
+  race.world.dispose();
+});
