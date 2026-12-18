@@ -66,6 +66,57 @@
   /* Große Stadt: Straßenraster mit breiten Alleen, Kreiseln und einer Hochstraße rundherum.
      Straßen als [Mitte, halbe Breite zwischen den Häusern, Gehweg]; die breiten sind Alleen mit Rampe zur Hochstraße.
      Alles Feste sind Rechtecke [x, z, halbe Breite, halbe Länge, Eckradien, Eigenschaften]. */
+  // Mittellinien und Fahrbahnbreiten außerhalb des Rings. Negative Distanz = befahrbar.
+  // Das gleiche Feld schneidet die Straßenmesh-Kanten aus und begrenzt das Auto.
+  function midoriCoast() {
+    const routes = [], zones = [], bins = new Map(), cell = 48;
+    function put(shape) {
+      const [x,z,u,v,r] = shape;
+      for(let a=Math.floor((Math.min(x,u)-r-32)/cell);a<=Math.floor((Math.max(x,u)+r+32)/cell);a++)
+        for(let b=Math.floor((Math.min(z,v)-r-32)/cell);b<=Math.floor((Math.max(z,v)+r+32)/cell);b++){
+          const key=a*1000+b;
+          if(!bins.has(key)) bins.set(key,[]);
+          bins.get(key).push(shape);
+        }
+    }
+    function route(name,width,points) {
+      const nodes=[];
+      for(let i=0;i<points.length-1;i++){
+        const a=points[i-1]||points[i],b=points[i],c=points[i+1],d=points[i+2]||c;
+        const n=Math.ceil(Math.hypot(c[0]-b[0],c[1]-b[1])/4);
+        for(let j=0;j<n;j++){
+          const t=j/n;
+          nodes.push([0,1].map(k=>b[k]+.5*t*(c[k]-a[k]+t*(2*a[k]-5*b[k]+4*c[k]-d[k]+t*(3*(b[k]-c[k])+d[k]-a[k])))));
+        }
+      }
+      nodes.push(points.at(-1));
+      for(let i=1;i<nodes.length;i++) put([...nodes[i-1],...nodes[i],width]);
+      routes.push({name,width,nodes});
+    }
+    route("Hinode Pass",10.5,[[304,-124],[361,-124],[437,-163],[494,-250],[584,-281],[670,-242],[687,-193],[649,-160],[548,-170],[504,-133],[533,-86],[655,-70],[739,-9],[742,49],[684,79],[583,31],[511,45],[453,112],[378,124],[304,124]]);
+    route("Skyline",9,[[437,-163],[441,-97],[411,-40],[449,17],[453,112]]);
+    route("Minato",12,[[124,304],[124,374],[185,446],[179,523],[130,585],[42,599],[-44,559],[-117,563],[-214,602],[-289,568],[-304,487],[-257,418],[-165,394],[-124,359],[-124,304]]);
+    route("Pier 7",11,[[-257,418],[-164,477],[-74,487],[3,436],[82,448],[185,446]]);
+    route("Kaikyo Bridge",12,[[378,124],[397,201],[441,288],[424,369],[362,408],[265,405],[185,446]]);
+    route("Lookout",9,[[533,-86],[502,-38],[449,17]]);
+    for(const [x,z,r,name] of [[-164,477,61,"Pier 7"],[82,448,53,"Minato"],[649,-160,40,"Hinode"],[441,288,38,"Kaikyo"]]){
+      zones.push({x,z,r,name}); put([x,z,x,z,r]);
+    }
+    const distance=(x,z)=>{
+      let best=32;
+      const list=bins.get(Math.floor(x/cell)*1000+Math.floor(z/cell));
+      if(list) for(let i=0;i<list.length;i++){
+        const s=list[i],dx=x-s[0],dz=z-s[1],vx=s[2]-s[0],vz=s[3]-s[1];
+        const t=clamp((dx*vx+dz*vz)/(vx*vx+vz*vz||1),0,1);
+        const u=dx-vx*t,v=dz-vz*t;
+        best=Math.min(best,Math.sqrt(u*u+v*v)-s[4]);
+      }
+      return best;
+    };
+    const height=(x,z)=>6+smooth(384,670,x)*32*(1-smooth(88,260,z));
+    const edges=[[-164,457,5],[-164,497,5],[82,448,9],[649,-160,6],[441,288,5]];
+    return {routes,zones,distance,height,edges};
+  }
   function buildCity() {
     const IN = 290, OUT = 320, ave = (c) => [c, 13, 4], st = (c) => [c, 9.5, 3.2],
       X = [st(-196), ave(-84), st(36), ave(156)], Z = [ave(-180), st(-62), ave(58), st(178)],
@@ -110,14 +161,14 @@
     // Mittelwand der Hochstraße, offen an den Rampen
     const mid = (IN + OUT) / 2;
     for (const s of [-1, 1]) {
-      for (const [a, b] of [[-236, -112], [-56, 128], [184, 236]]) put(a, b, s * mid - 0.35, s * mid + 0.35, 0.3, { kind: "median" });
-      for (const [a, b] of [[-236, -208], [-152, 30], [86, 236]]) put(s * mid - 0.35, s * mid + 0.35, a, b, 0.3, { kind: "median" });
+      for (const [a, b] of (s>0 ? [[-236,-140],[-56,108],[184,236]] : [[-236, -112], [-56, 128], [184, 236]])) put(a, b, s * mid - 0.35, s * mid + 0.35, 0.3, { kind: "median" });
+      for (const [a, b] of (s>0 ? [[-236,-208],[-108,30],[86,108],[140,236]] : [[-236, -208], [-152, 30], [86, 236]])) put(s * mid - 0.35, s * mid + 0.35, a, b, 0.3, { kind: "median" });
     }
     const rounds = [];
     for (const x of X.filter(wide)) for (const z of Z.filter(wide)) rounds.push([x[0], z[0], 9]);
     // Lichtmasten auf dem Platz, um die man Donuts fährt
     rounds.push([-28, -12, 0.9], [4, 12, 0.9]);
-    return { w: OUT, l: OUT, r: 72, islands, rounds, city: { IN, OUT, X, Z, blocks, deck: 6, ramp: [220, 290] } };
+    return { w: OUT, l: OUT, r: 72, islands, rounds, city: { coast: midoriCoast(), IN, OUT, X, Z, blocks, deck: 6, ramp: [220, 290] } };
   }
 
   const TRACKS = {
@@ -129,7 +180,7 @@
       width: 10,
       verge: 1,
       size: "Offene Stadt",
-      description: "Große Stadt am Abend. Alleen, Kreisel, Gassen und eine Hochstraße rundherum.",
+      description: "Vom Neonviertel über den Stadtring zum Hinode-Pass, zur Hafenbrücke und an die Docks.",
       lot: buildCity(),
       points: [
         [-84, -90], [-84, -62], [-84, 0], [-80, 32], [-67, 50], [-67, 66], [-80, 84], [-85, 112], [-88, 147], [-79, 169], [-57, 178], [-10, 177], [36, 178],
@@ -296,7 +347,8 @@
   }
 
   function spawn(track, slot, car = "s15") {
-    const back = 9 + slot * 7.5,
+     // In Midori beginnt die Aufstellung auf Höhe der Tankstelle vor dem ersten Kreisel.
+    const back = 9 + slot * 7.5 - (track.lot?.city ? 75 : 0),
       i = (Math.round(-back / track.step) + track.count * 4) % track.count,
       p = track.pts[i],
       side = (slot % 2 ? -1 : 1) * track.width * 0.21;
@@ -586,16 +638,31 @@
         const x = p.x + rx - ix, z = p.z + rz - iz, d = Math.hypot(x, z) || 1e-4;
         if (d < r + R) push(x / d, z / d, r + R - d);
       }
-      // Außenrand, auf Wunsch mit runden Ecken
-      const cx = Math.abs(p.x + rx) - w + rc, cz = Math.abs(p.z + rz) - l + rc;
-      if (rc && cx > 0 && cz > 0) {
-        const d = Math.hypot(cx, cz);
-        if (d > rc - R) push((-Math.sign(p.x) * cx) / d, (-Math.sign(p.z) * cz) / d, d - rc + R);
-        // In der Ecke gibt es keine geraden Wände
+      const coast = track.lot.city?.coast, px=p.x+rx, pz=p.z+rz;
+      if(coast && (px>w-5 || pz>l-5)){
+        // Vereinigung von Kern und Küstenstraßen: keine unsichtbare Wand an der Ausfahrt.
+        const border=(x,z)=>Math.min(boxDist([0,0,w,l,rc],x,z),coast.distance(x,z));
+        const d=border(px,pz);
+        if(d>-R){
+          const dx=border(px-.04,pz)-border(px+.04,pz),dz=border(px,pz-.04)-border(px,pz+.04),n=Math.hypot(dx,dz);
+          if(n>1e-7) push(dx/n,dz/n,d+R);
+        }
+        for(const [x,z,r] of coast.edges){
+          const dx=px-x,dz=pz-z,len=Math.hypot(dx,dz);
+          if(len<r+R)push(len?dx/len:1,len?dz/len:0,r+R-len);
+        }
+      } else {
+        // Außenrand, auf Wunsch mit runden Ecken
+        const cx = Math.abs(p.x + rx) - w + rc, cz = Math.abs(p.z + rz) - l + rc;
+        if (rc && cx > 0 && cz > 0) {
+          const d = Math.hypot(cx, cz);
+          if (d > rc - R) push((-Math.sign(p.x) * cx) / d, (-Math.sign(p.z) * cz) / d, d - rc + R);
+          // In der Ecke gibt es keine geraden Wände
+        }
+        const ox = Math.abs(p.x + rx) + R - w, oz = Math.abs(p.z + rz) + R - l;
+        if (ox > 0) push(-Math.sign(p.x), 0, ox);
+        if (oz > 0) push(0, -Math.sign(p.z), oz);
       }
-      const ox = Math.abs(p.x + rx) + R - w, oz = Math.abs(p.z + rz) + R - l;
-      if (ox > 0) push(-Math.sign(p.x), 0, ox);
-      if (oz > 0) push(0, -Math.sign(p.z), oz);
       for (const e of islands) {
         const [ix, iz, iw, il] = e, x = p.x + rx - ix, z = p.z + rz - iz;
         if (Math.abs(x) > iw + R || Math.abs(z) > il + R) continue;

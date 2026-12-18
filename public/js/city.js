@@ -1,5 +1,6 @@
 /* Midori City: große Stadt am Abend. Straßenraster, Kreisel und Häuserblöcke kommen aus track.lot,
    damit Grafik und Kollision zusammenpassen. Höhe ist nur Optik: Gehwege, Rampen, Hochstraße. */
+import { buildCoast, buildHorizon } from "./coast.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { canvasTex, roadMaterial, signAtlas, FONT } from "./world.js";
@@ -11,6 +12,7 @@ export function cityHeight(track) {
   const { city, islands } = track.lot, { IN, X, Z, deck, ramp } = city, houses = islands.filter((e) => e[5].walk), base = [0, 0, IN, IN, 42],
     wide = (S) => S.filter((s) => s[1] === 13).map((s) => s[0]), ax = wide(X), az = wide(Z), up = (v) => deck * smooth(ramp[0], ramp[1], Math.abs(v));
   const xz = (x, z) => {
+    if (x > city.OUT || z > city.OUT) return city.coast.height(x,z);
     if ((Math.abs(x) > IN - 45 || Math.abs(z) > IN - 45) && P.boxDist(base, x, z) >= 0) return deck;
     let y = 0;
     if (Math.abs(z) > ramp[0]) for (const c of ax) if (Math.abs(x - c) < 13.4) y = up(z);
@@ -164,7 +166,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
   };
   asphalt.envMapIntensity = 0.6;
   const road = add(world(new THREE.PlaneGeometry(IN * 2, IN * 2).rotateX(-Math.PI / 2), 11), asphalt);
-  add(new THREE.PlaneGeometry(4200, 4200).rotateX(-Math.PI / 2), std(M.ground, { roughness: 1 })).position.y = -0.4;
+  add(new THREE.BoxGeometry(1500, 6, 1500), std(M.ground, { roughness: 1 })).position.set(-430,-3.4,-430);
 
   // Umriss eines Rechtecks mit runden Ecken, gegen den Uhrzeigersinn von oben
   const outline = (x0, x1, z0, z1, r, n = 8) => {
@@ -251,6 +253,14 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
         for (let u = -half + 0.7; u < half - 0.3; u += 0.95) L(c + u, e + dir * 1.2, c + u, e + dir * 4.6, 0.48, white);
         // Links fahren: Haltelinie nur auf der Seite, die auf die Kreuzung zufährt
         const lane = (flip ? -dir : dir) > 0 ? 1 : -1;
+        // Richtungspfeile mit Schaft und Doppelspitze, schmale Abläufe am Bordstein.
+        if(ah&&bh){
+          const a=c+lane*half*(big?.25:.5),tip=e-dir*4;
+          L(a,tip-dir*4,a,tip,.24,white);
+          for(const k of [-1,1]) L(a,tip,a+k*.82,tip-dir*1.65,.26,white);
+          const curb=c+lane*(half-.6),drain=col(0x26282a);
+          for(let t=0;t<9;t++) L(curb-.18,e-dir*(10+t*.105),curb+.18,e-dir*(10+t*.105),.065,drain);
+        }
         if (flip) strip(e, c, e, c + lane * half * 0.96, 0.4);
         else strip(c, e, c + lane * half * 0.96, e, 0.4);
       }
@@ -326,7 +336,10 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
       conc.quad(V(p, o, y1), V(p, o + w, y1), V(n, o + w, y1), V(n, o, y1), [u0, 0, u0, 0.1, u1, 0.1, u1, 0]);
     };
     if (!rampAt(at(p, 0)) || !rampAt(at(n, 0))) wall(-0.35, -0.3, y + 0.95, 0.35);
-    wall(OUT - IN, y - 1.4, y + 1.05, 0.4);
+    const [ex,ez]=at(p,30),[fx,fz]=at(n,30);
+    const exit=(ex>319.9 && Math.abs(Math.abs((ez+fz)/2)-124)<12.4) ||
+               (ez>319.9 && Math.abs(Math.abs((ex+fx)/2)-124)<12.5);
+    if(!exit) wall(OUT - IN, -4, y + 1.05, 0.4);
     // Fahrbahnlinien: zwei mal drei Spuren
     const pl = (o, w, c, a = 0, b = 1) => {
       const P0 = at(p, o), P1 = at(n, o), m = (t) => [P0[0] + (P1[0] - P0[0]) * t, P0[1] + (P1[1] - P0[1]) * t], s = m(a), e = m(b);
@@ -335,10 +348,10 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     if (!rampAt(at(p, 0))) pl(0.9, 0.16, white);
     for (const o of [14.1, 15.9]) pl(o, 0.16, white);
     if (Math.abs(p[2] * p[3]) > 0.01) for (const o of [14.85, 15.15]) pl(o, 0.12, yellow);
-    pl(29.1, 0.16, white);
+    if(!exit) pl(29.1, 0.16, white);
     if (i % 2 === 0) for (const o of [5.3, 9.7, 20.3, 24.7]) pl(o, 0.15, white);
     // Leuchtband an der Außenwand, dahinter Lärmschutzpfosten
-    if (i % 6 === 0) trim.box(...V(p, OUT - IN + 0.2, y + 1.05), 0.16, 2.2, 0.16, col("#6d7278"));
+    if (!exit && i % 6 === 0) trim.box(...V(p, OUT - IN + 0.2, y + 1.05), 0.16, 2.2, 0.16, col("#6d7278"));
   });
   add(deckQ.geo(), asphalt, false, true);
   const ct = canvasTex(512, 256, (g, w, h) => {
@@ -418,6 +431,39 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
       if (this.sign.p.length) add(this.sign.geo(), signMat, false, false);
     }
   }
+  // Stoffdächer, Papierlaternen und Noren an den Straßenfronten. Die tiefe
+  // Einkaufsgasse zwischen Chuo und der Ostallee hat ihre eigene Lichtfarbe.
+  const lanterns=[], fabric=new Quads(true), bulbs=new Quads(true);
+  const canopy=[0x9d302a,0x213f56,0x176459,0x953346,0xe29d4e].map(col);
+  function storefront(x,z,w,d,open,style){
+    const face=open.findIndex(Boolean);
+    if(face<0)return;
+    const alley=x>45&&x<145&&Math.abs(z+4)<22;
+    const seed=Math.abs(Math.floor(x*43+z*79));
+    if(!alley && seed%3!==0)return;
+    const along=face<2,sgn=face%2?-1:1,span=Math.min(11,(along?w:d)-.65);
+    const pos=(u,y,v)=>along?[x+u,y,z+sgn*(d/2+v)]:[x+sgn*(w/2+v),y,z+u];
+    function piece(buf,u,y,v,a,b,h,c){
+      buf.box(...pos(u,y,v),along?a:b,h,along?b:a,c);
+    }
+    const ink=canopy[(style+seed)%5],rim=col(0x28232c);
+    const half=span/2;
+    fabric.quad(pos(-half,3.98,.1),pos(half,3.98,.1),pos(half,3.36,1.48),pos(-half,3.36,1.48),undefined,ink);
+    piece(fabric,0,3.13,1.44,span,.13,.25,ink);
+    piece(fabric,0,3.33,.81,span,1.33,.055,rim);
+    piece(bulbs,0,3.22,1.52,span-.15,.025,.048,col(alley?0xff6548:0xffe6a1).multiplyScalar(2.3));
+    for(let i=-2;i<=2;i++){
+      const u=i*.68;
+      piece(fabric,u,2.1,.32,.64,.04,1.24,ink);
+      piece(bulbs,u,2.76,.35,.32,.02,.038,col(0xffdcc2));
+    }
+    for(const dir of [-1,1]){
+      const u=dir*(half-.48);
+      piece(fabric,u,2.35,1,.095,.095,1.02,rim);
+      lanterns.push(pos(u,2.74,1));
+      for(const h of [2.28,3.12])piece(fabric,u,h,1,.32,.32,.1,rim);
+    }
+  }
   /* Ein Haus: Ladenzeile, Fassade, Dach mit Aufbauten. open = Seiten zur Straße [z+, z-, x+, x-] */
   const house = (B, x, z, w, d, floors, style, { shop = true, open = [1, 1, 1, 1], sign = 0.7, plain } = {}) => {
     const y0 = shop ? 4.2 : 0, h = y0 + floors * 3.3, ou = Math.floor(R() * 8) / 8, ov = Math.floor(R() * 8) / 8, F = B.f[style];
@@ -425,6 +471,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     F.box(x, y0, z, w, floors * 3.3, d, null, uv);
     if (shop) {
       const s = Math.floor(R() * 8);
+      storefront(x,z,w,d,open,style);
       B.shop.box(x, 0.05, z, w + 0.24, 4.15, d + 0.24, null, (i, l) => (i === 4 ? [0.001, 0.97, 0.002, 0.97, 0.002, 0.98, 0.001, 0.98] : [(s + i * 3) / 8, 0, (s + i * 3 + Math.max(1, Math.round(l / 4.6))) / 8, 0, (s + i * 3 + Math.max(1, Math.round(l / 4.6))) / 8, 1, (s + i * 3) / 8, 1]));
     }
     const g = gray[Math.floor(R() * 4)], r = B.roof;
@@ -491,7 +538,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     for (let r = 372, n = 0; r < 900; r += 52)
       for (let i = 0, m = Math.round((TAU * r) / 44); i < m; i++) {
         const t = (i / m) * TAU + R() * 0.05, k = r * (1 + 0.16 * Math.pow(Math.sin(t * 2), 2)), x = Math.cos(t) * k, z = Math.sin(t) * k;
-        if (Math.max(Math.abs(x), Math.abs(z)) < OUT + 26 || R() < 0.22) continue;
+        if (x > 303 || z > 303 || Math.max(Math.abs(x), Math.abs(z)) < OUT + 26 || R() < 0.22) continue;
         if (Math.cos(t - 0.82) > 0.93 && R() < 0.75) continue; // Blick auf die Sonne bleibt frei
         house(B[Math.floor(((t % TAU) / TAU) * 4)], x, z, 15 + Math.floor(R() * 4) * 3, 15 + Math.floor(R() * 4) * 3, 4 + Math.floor(R() * 8 + 16 * Math.pow(R(), 3)), n++ % styles.length, { shop: false, sign: 0, plain: true });
       }
@@ -688,6 +735,10 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
       add(new THREE.CylinderGeometry(0.12, 0.2, 12, 12), std(0x43474c, { metalness: 0.6, roughness: 0.4 }), q > 0).position.set(x, 6.5, z);
       for (let i = 0; i < 4; i++) {
         const a = (i * TAU) / 4 + 0.4, m = add(box(1.3, 0.5, 0.2), glow("#fff0d6", 3), false, false);
+        if(i<2){
+          const bar=add(box(1.66,.15,.15),blk);
+          bar.position.set(x,12.2,z);bar.rotation.y=-a;
+        }
         m.position.set(x + Math.cos(a) * 0.8, 12.2, z + Math.sin(a) * 0.8);
         m.lookAt(x + Math.cos(a) * 8, 4, z + Math.sin(a) * 8);
       }
@@ -759,6 +810,27 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     add(grassQ.geo(), new THREE.MeshStandardMaterial({ map: gt, roughness: 1, side: THREE.DoubleSide }));
   }
 
+  add(fabric.geo(),vmat({side:THREE.DoubleSide}),q>1);
+  // Lichterketten am Eingang der Yokocho, durchhängend zwischen zwei Pfosten
+  for(const x of [51,72,95,119,137]){
+    const wire=col(0x302a31),p=u=>[x,5.75+.035*u*u,-4+u];
+    for(const s of [-1,1])fabricPole(s);
+    function fabricPole(s){
+      const z=-4+6.03*s;
+      bulbs.box(x,0,z,.15,7.15,.15,wire);
+      bulbs.box(x-.28,6.81,z-.28,.65,.14,.65,col(0xff713b));
+    }
+    for(let u=-6;u<6;u++){
+      bulbs.quad(p(u),p(u+1),p(u+1).map((v,i)=>i===1?v+.065:v),p(u).map((v,i)=>i===1?v+.065:v),undefined,wire);
+      if(u%2)lanterns.push([x,p(u)[1]-.37,-4+u]);
+    }
+  }
+  add(bulbs.geo(),new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}),false,false);
+  inst(new THREE.SphereGeometry(1,10,7),new THREE.MeshBasicMaterial({color:col("#ff7039").multiplyScalar(2.35)}),lanterns,([x,y,z],o)=>{
+    o.position.set(x,y,z);o.scale.set(.255,.41,.255);
+  });
+  buildCoast({track,add,inst,q,anim,asphalt,Quads,trees});
+
   /* ---------- Bäume: Blattkarten mit nach außen zeigenden Normalen ---------- */
   for (const [x, z] of greens) trees.push([x, z, 0.8 + R() * 0.3, R() * TAU, 0]);
   {
@@ -781,7 +853,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
       for (let i = 0; i < nn.count; i++) (v.set(pp.getX(i), pp.getY(i) - 3.4, pp.getZ(i)).normalize(), nn.setXYZ(i, v.x, v.y, v.z));
       cards.push(p);
     }
-    const crown = mergeGeometries(cards), trunk = new THREE.CylinderGeometry(0.09, 0.17, 3.6, 8).translate(0, 1.8, 0), put = ([x, z, s, r], d) => (d.position.set(x, WALK - 0.05, z), (d.rotation.y = r), d.scale.setScalar(s)), list = q > 0 ? trees : trees.filter((_, i) => i % 2);
+    const crown = mergeGeometries(cards), trunk = new THREE.CylinderGeometry(0.09, 0.17, 3.6, 8).translate(0, 1.8, 0), put = ([x, z, s, r,,y], d) => (d.position.set(x, y ?? (H.xz(x,z)-.06), z), (d.rotation.y = r), d.scale.setScalar(s)), list = q > 0 ? trees : trees.filter((_, i) => i % 2);
     inst(trunk, std(0x4a3a30, { roughness: 1 }), list, put, { cast: q > 1 });
     [["#4f7a34", "#5f8c3c", "#3f6a2c", "#7a9c48"], ["#3f5f34", "#4c6e3c", "#58783f", "#2f4c2a"], ["#f2b3c8", "#f8cedb", "#e899b6", "#fff0f4"]].forEach((tones, k) => {
       const m = new THREE.MeshStandardMaterial({ map: leaf(tones), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, emissive: k === 2 ? 0xff9dbd : 0x3a5a20, emissiveIntensity: 0.12 });
@@ -790,8 +862,9 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
   }
 
   /* ---------- Laternen, Ampeln, Schilder ---------- */
+  for(const e of lamps) e[3]=H.xz(e[0],e[1])-.035;
   const steel = std(0x3b4046, { metalness: 0.6, roughness: 0.45 }), warm = glow("#ffd9a0", 3.4), headAt = ([x, z, t, y]) => [x + Math.sin(t) * 2.6, y + 7.5, z + Math.cos(t) * 2.6];
-  inst(mergeGeometries([new THREE.CylinderGeometry(0.07, 0.12, 7.6, 8).translate(0, 3.8, 0), box(0.1, 0.1, 2.7).translate(0, 7.6, 1.3)]), steel, lamps, ([x, z, t, y], d) => (d.position.set(x, y, z), (d.rotation.y = t)), { cast: q > 1 });
+  inst(mergeGeometries([new THREE.CylinderGeometry(.18,.26,.65,8).translate(0,.27,0), box(.45,.16,1.08).translate(0,7.61,2.6), new THREE.CylinderGeometry(0.07, 0.12, 7.6, 8).translate(0, 3.8, 0), box(0.1, 0.1, 2.7).translate(0, 7.6, 1.3)]), steel, lamps, ([x, z, t, y], d) => (d.position.set(x, y, z), (d.rotation.y = t)), { cast: q > 1 });
   inst(box(0.34, 0.09, 0.95), warm, lamps, (e, d) => (d.position.set(...headAt(e)), (d.rotation.y = e[2])));
   // Doppelte Maste auf der Hochstraße
   inst(mergeGeometries([new THREE.CylinderGeometry(0.08, 0.14, 9, 8).translate(0, 4.5, 0), box(0.1, 0.1, 6).translate(0, 9, 0)]), steel, poles, ([x, z, t], d) => (d.position.set(x, deck + 0.9, z), (d.rotation.y = t)));
@@ -803,7 +876,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     g.fillStyle = r;
     g.fillRect(0, 0, w, w);
   });
-  const spots = [...lamps.map((e) => [...headAt(e), 0.15]), ...heads.map(([x, , z]) => [x, 0, z, deck + 0.04])].map((e) => [e[0], e[3], e[2]]);
+  const spots = [...lamps.map((e) => [...headAt(e), 0.02]), ...heads.map(([x, , z]) => [x, 0, z, deck + 0.04])].map((e) => [e[0], e[3], e[2]]);
   const pmesh = inst(new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: pool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), spots, ([x, y, z], d) => d.position.set(x, y, z));
   pmesh.receiveShadow = false;
   pmesh.renderOrder = 2;
@@ -826,18 +899,19 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
       for (const l of L) l.intensity += (46 - l.intensity) * 0.12;
     });
   }
+  for(const s of signals) s[4]=H.xz(s[0],s[1])-.035;
   // Ampeln: Mast mit Ausleger über der Fahrbahn; die Allee hat Grün
-  inst(mergeGeometries([new THREE.CylinderGeometry(0.1, 0.14, 6.2, 10).translate(0, 3.1, 0), box(4.6, 0.12, 0.12).translate(-2.2, 6, 0)]), steel, signals, ([x, z, t], d) => (d.position.set(x, WALK, z), (d.rotation.y = t + Math.PI)), { cast: q > 1 });
-  const boxAt = ([x, z, t], o, b) => [x - Math.cos(t + Math.PI) * (3.7 + o) - Math.sin(t) * b, z + Math.sin(t + Math.PI) * (3.7 + o) - Math.cos(t) * b];
+  inst(mergeGeometries([new THREE.CylinderGeometry(0.1, 0.14, 6.2, 10).translate(0, 3.1, 0), box(4.6, 0.12, 0.12).translate(-2.2, 6, 0)]), steel, signals, ([x, z, t,,y], d) => (d.position.set(x, y, z), (d.rotation.y = t)), { cast: q > 1 });
+  const boxAt = ([x, z, t], o, b) => [x - Math.cos(t) * (3.7 + o) - Math.sin(t) * b, z + Math.sin(t) * (3.7 + o) - Math.cos(t) * b];
   inst(box(1.35, 0.46, 0.26), std(0x23262a, { roughness: 0.5 }), signals, (s, d) => {
     const [x, z] = boxAt(s, 0, 0);
-    d.position.set(x, WALK + 6, z);
+    d.position.set(x, s[4] + 6, z);
     d.rotation.y = s[2];
   });
   for (const [c, o, k] of [["#29e08a", 0.42, true], ["#ff3b2c", -0.42, false]])
     inst(new THREE.CircleGeometry(0.16, 16), glow(c, 3), signals.filter((s) => s[3] === k), (s, d) => {
       const [x, z] = boxAt(s, o, 0.15);
-      d.position.set(x, WALK + 6, z);
+      d.position.set(x, s[4] + 6, z);
       d.rotation.y = s[2] + Math.PI;
     });
   gantries();
@@ -898,31 +972,13 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
     const vm = new THREE.MeshStandardMaterial({ map: vt, emissive: 0xffffff, emissiveMap: vt, emissiveIntensity: 0.9, roughness: 0.4 }), list = [];
     for (const e of lot.islands.filter((i) => i[5].kind === "city")) for (const s of [-1, 1]) for (let k = 0; k < 2; k++) list.push([e[0] + (R() - 0.5) * e[2] * 1.2, e[1] + s * (e[3] + 0.12), s]);
     const side = std(0xd9d6ce), g = box(4.2, 1.9, 0.7);
-    inst(g, [side, side, side, side, vm, vm], list, ([x, z], d) => d.position.set(x, WALK + 0.95, z), { cast: false });
+    inst(g, [side, side, side, side, vm, vm], list, ([x, z], d) => d.position.set(x, H.xz(x,z) + 0.94, z), { cast: false });
   }
 
   // Pylonen um die Kreisel und auf dem Platz; werden beim Anfahren umgeworfen
   const cones = [];
   for (const [x, z, r] of lot.rounds) for (let i = 0, n = r > 2 ? 8 : 10, o = r > 2 ? 1.6 : 5; i < n; i++) cones.push([x + Math.cos((i / n) * TAU + 0.2) * (r + o), z + Math.sin((i / n) * TAU + 0.2) * (r + o)]);
-  // Bergkette und der große Vulkan am Horizont
-  const peak = (x, z, r, h, snow, tint) => {
-    const g = new THREE.ConeGeometry(r, h, 72, 16, true), a = g.attributes.position, cc = new Float32Array(a.count * 3), base = col(tint), sn = col("#f3dcd6"), c = new THREE.Color();
-    for (let i = 0; i < a.count; i++) {
-      const t = a.getY(i) / h + 0.5, an = Math.atan2(a.getZ(i), a.getX(i)), f = 1 + (Math.pow(1 - t, 2) - (1 - t)) * 0.55 + Math.sin(an * 9) * 0.03 * (1 - t);
-      a.setX(i, a.getX(i) * f);
-      a.setZ(i, a.getZ(i) * f);
-      if (t > 0.95) a.setY(i, h * 0.45);
-      c.copy(base).lerp(sn, snow ? clamp((t - 0.6 + Math.sin(an * 11) * 0.06) * 9, 0, 1) : 0);
-      cc.set([c.r, c.g, c.b], i * 3);
-    }
-    g.setAttribute("color", new THREE.BufferAttribute(cc, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
-    m.position.set(x, h / 2 - 30, z);
-    root.add(m);
-  };
-  peak(-620, 1240, 700, 420, true, "#59608c");
-  for (let k = 0; k < 18; k++) peak(Math.cos((k / 18) * TAU) * 1280, Math.sin((k / 18) * TAU) * 1280, 260 + R() * 170, 90 + R() * 90, false, "#6a6a94");
-
+  buildHorizon({root,anim,q});
   return [road, cones];
 }
 
