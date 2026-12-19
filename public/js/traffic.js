@@ -3,18 +3,55 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { hover } from "./hover.js";
+import { canvasTex } from "./world.js";
+import { drawPlate } from "./decals.js";
 import { loadModel, onCar, onGround, beamTex, shadowTex, BEAM_W, BEAM_L } from "./car.js";
 const TR = window.GiGDriftTraffic, F = TR.FLAG;
-const MAX = 72;
+const MAX = 130;
 /* Aus blender/prepare_traffic.py: Radradius, Achsen [x, y, z] vorn und hinten, Lampe */
 const SIZE = {
   kiri10: { r: 0.303, axle: [[0.711, 0.303, 1.445], [0.711, 0.303, -1.3]], eye: 2.12 },
   kiri86: { r: 0.282, axle: [[0.718, 0.282, 1.352], [0.717, 0.282, -1.165]], eye: 2.14 },
-  milano: { r: 0.28, axle: [[0.73, 0.281, 1.136], [0.729, 0.281, -1.322]], eye: 1.84 },
+  milano: { r: 0.28, axle: [[0.729, 0.281, 1.137], [0.729, 0.281, -1.322]], eye: 1.84 },
   compact: { r: 0.277, axle: [[0.63, 0.277, 0.955], [0.686, 0.277, -0.939]], eye: 1.36 },
   lct: { r: 0.354, axle: [[0.918, 0.354, 2.016], [0.835, 0.354, -1.497]], eye: 2.94 },
-  kei: { r: 0.285, axle: [[0.631, 0.285, 1.319], [0.584, 0.285, -0.861]], eye: 1.67 },
+  kei: { r: 0.285, axle: [[0.631, 0.285, 1.319], [0.593, 0.285, -0.861]], eye: 1.67 },
 };
+
+/* Kennzeichen: Lage vorn und hinten [x, y, z] */
+const PLATES = {
+  kiri10: [[0, 0.41, 2.23], [0, 0.78, -2.145]],
+  kiri86: [[0.35, 0.47, 2.2], [0, 0.68, -2.15]],
+  milano: [[0, 0.42, 1.955], [0, 0.77, -1.885]],
+  compact: [[0, 0.36, 1.39], [0, 0.77, -1.31]],
+  lct: [[0, 0.42, 3.04], [0, 0.57, -2.8]],
+  kei: [[0, 0.4, 1.71], [0, 0.56, -1.7]],
+};
+/* 64 Schilder auf einer Textur: 40 weiße für Privatwagen, 16 gelbe für Kei-Cars, 8 grüne für Lieferwagen */
+function plateMaterial(plain) {
+  const map = canvasTex(2048, 1024, (g) => {
+    for (let i = 0; i < 64; i++) {
+      const r = (k, n) => Math.floor((Math.abs(Math.sin(i * 12.9898 + k * 78.233) * 43758.5453) % 1) * n);
+      const num = [r(1, 9) + 1, r(2, 10), r(3, 10), r(4, 10)].join("");
+      g.save();
+      g.translate((i % 8) * 256, (i >> 3) * 128);
+      g.scale(256 / 660, 128 / 330);
+      drawPlate(g, 660, 330, {
+        plate: i < 40 ? "jp" : i < 56 ? "kei" : "biz",
+        pArea: ["品川", "横浜", "練馬", "足立", "川崎", "湘南", "多摩", "相模"][r(5, 8)], pClass: i < 40 ? 300 + r(6, 99) : i < 56 ? 480 + r(6, 19) : 100 + r(6, 99),
+        pKana: "さすせそたちつてとなにぬねのはひふほまみむめもやゆよらりるろ"[r(7, 31)], pNum: num,
+      });
+      g.restore();
+    }
+  });
+  map.anisotropy = 8;
+  const m = new (plain ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial)({ map, ...(plain ? {} : { roughness: 0.5 }) });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float aNo;").replace("#include <uv_vertex>", "#include <uv_vertex>\nvMapUv=(uv+vec2(mod(aNo,8.),7.-floor(aNo/8.)))/8.;");
+  };
+  m.customProgramCacheKey = () => "traffic-plate";
+  return onCar(m);
+}
 
 /* Lampen je Auto über das Attribut aLit: x Fahrlicht, y Rücklicht mit Bremse, z Blinker links, w rechts */
 function lampMaterial(map) {
@@ -88,6 +125,13 @@ export class Traffic {
     };
     this.shade = flat(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), 1);
     this.beams = flat(new THREE.PlaneGeometry(BEAM_W, BEAM_L, 4, 8).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 }), 2);
+    const pg = new THREE.PlaneGeometry(0.34, 0.17), pm = plateMaterial(potato);
+    this.plates = new THREE.InstancedMesh(pg, pm, MAX * 2);
+    this.plates.frustumCulled = false;
+    this.plates.count = 0;
+    pg.setAttribute("aNo", (this.plates.no = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2), 1)));
+    this.group.add(this.plates);
+    this.owned.push(pg, pm, pm.map);
     scene.add(this.group);
   }
   async load(base = "models/") {
@@ -117,7 +161,7 @@ export class Traffic {
   update(dt, list, cams, height, lit) {
     this.t += dt;
     for (const k of this.kinds) for (const m of k.all) m.count = 0;
-    this.shade.count = this.beams.count = 0;
+    this.shade.count = this.beams.count = this.plates.count = 0;
     if (!this.kinds.length) return;
     const near = this.potato ? 0 : [30, 45, 70][this.q], far = this.potato ? 170 : 330, blink = this.t % 0.72 < 0.38 ? 1 : 0;
     for (const c of list) {
@@ -159,6 +203,13 @@ export class Traffic {
           M.compose(V.set(x * side, y, z), Q, ONE).premultiply(B);
           for (const m of K.wheel) m.setMatrixAt(m.count++, M);
         }
+      if (d < 90)
+        PLATES[K.id].forEach((p, back) => {
+          const n = this.plates.count++, no = c.id >> 6;
+          M.makeRotationY(back ? Math.PI : 0).setPosition(p[0], p[1], p[2]).premultiply(B);
+          this.plates.setMatrixAt(n, M);
+          this.plates.no.setX(n, i === 5 ? 40 + (no % 16) : i === 4 ? 56 + (no % 8) : no % 40);
+        });
       if (d < 130) {
         M.makeScale(S.w * 1.62, 1, S.len * 1.28).premultiply(B);
         M.elements[13] += 0.03;
@@ -169,12 +220,13 @@ export class Traffic {
         }
       }
     }
-    for (const m of [this.shade, this.beams, ...this.kinds.flatMap((k) => k.all)]) {
+    for (const m of [this.shade, this.beams, this.plates, ...this.kinds.flatMap((k) => k.all)]) {
       m.visible = m.count > 0;
       if (!m.count) continue;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
       if (m.lit) m.lit.needsUpdate = true;
+      if (m.no) m.no.needsUpdate = true;
     }
     if (this.spin.size > 160) for (const [id, w] of this.spin) if (this.t - w.at > 5) this.spin.delete(id);
   }
@@ -184,6 +236,7 @@ export class Traffic {
     for (const k of this.kinds) for (const m of k.all) m.dispose();
     this.shade.dispose();
     this.beams.dispose();
+    this.plates.dispose();
     for (const o of this.owned) o.dispose();
   }
 }

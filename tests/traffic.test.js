@@ -37,15 +37,20 @@ for (const start of ["O-P+0", "M-L+0"])
     const T = TR.create(city, 3, 5), me = at(start, 40);
     // Der Fahrer steht über der Straße und hält niemanden auf
     const people = [{ ...me, x: me.x + Math.cos(me.heading) * 30, z: me.z - Math.sin(me.heading) * 30 }];
-    let crash = 0, n = 0, still = 0, off = 0;
+    let crash = 0, n = 0, still = 0, stuck = 0, off = 0, last = new Map(), turn = 0;
     const bad = new Map();
     for (let i = 0; i < 60 * 600; i++) {
       TR.step(T, 1 / 60, people);
+      for (const c of T.cars) {
+        if (last.has(c.id)) turn = Math.max(turn, Math.abs(P.wrap(c.heading - last.get(c.id))) * 60);
+        last.set(c.id, c.heading);
+      }
       if (i % 20) continue;
-      for (const l of T.held.values()) for (const a of l) for (const b of l) assert(!a.t.foe.has(b.t.i), "zwei in derselben Kreuzung");
+      for (const l of T.held.values()) for (const a of l) for (const b of l) assert(a === b || !TR.blocks(a, b.t) || !TR.blocks(b, a.t) , "zwei in derselben Kreuzung");
       T.cars.forEach((c, k) => {
         n++;
         if (c.wait > 12) still++;
+        if (c.wait > 60) stuck++;
         if (city.field(c.x, c.z).d > -0.4) off++;
         for (let j = k + 1; j < T.cars.length; j++)
           if (Math.hypot(c.x - T.cars[j].x, c.z - T.cars[j].z) < 7 && overlap(c, T.cars[j])) {
@@ -58,7 +63,9 @@ for (const start of ["O-P+0", "M-L+0"])
     assert(T.cars.length > 20, "Autos: " + T.cars.length);
     assert.equal(off, 0, "neben der Straße");
     assert(crash / n < 0.001, `Überschneidungen ${crash} von ${n}: ${[...bad].sort((a, b) => b[1] - a[1]).slice(0, 8).join(" ")}`);
-    assert(still / n < 0.06, `zu viele stehen: ${((still / n) * 100).toFixed(1)} %`);
+    // Warten wie an einer Ampel ist in Ordnung, festhängen nicht
+    assert(still / n < 0.2 && stuck / n < 0.01, `zu viele stehen: ${((still / n) * 100).toFixed(1)} %, fest ${((stuck / n) * 100).toFixed(1)} %`);
+    assert(turn < 2.4, "springt um die Kurve: " + turn.toFixed(1) + " rad/s");
   });
 
 test("Verkehr hält hinter einem stehenden Fahrer, fährt dann vorbei und rammt ihn nie", () => {

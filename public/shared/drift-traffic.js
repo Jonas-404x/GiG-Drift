@@ -11,18 +11,18 @@
   const clamp = (v, a, b) => max(a, min(b, v)), wrap = (a) => a - PI * 2 * Math.round(a / (PI * 2));
   // Maße aus blender/prepare_traffic.py: Länge, Breite, halber Radstand, Masse; share = Häufigkeit, big = nicht in Gassen
   const KINDS = [
-    { id: "kiri10", len: 4.42, w: 1.73, base: 1.37, mass: 1.3, share: 5, acc: 1.9 },
-    { id: "kiri86", len: 4.4, w: 1.79, base: 1.26, mass: 1.15, share: 4, acc: 1.6 },
-    { id: "milano", len: 3.95, w: 1.66, base: 1.23, mass: 1, share: 4, acc: 1.7 },
-    { id: "compact", len: 2.75, w: 1.6, base: 0.95, mass: 0.8, share: 2, acc: 1.7 },
-    { id: "lct", len: 6.1, w: 2.2, base: 1.76, mass: 3.6, share: 1.6, acc: 1.1, big: true },
-    { id: "kei", len: 3.39, w: 1.5, base: 1.09, mass: 0.75, share: 3, acc: 1.4 },
+    { id: "kiri10", len: 4.42, w: 1.73, base: 1.37, mass: 1.3, share: 5, acc: 2.5 },
+    { id: "kiri86", len: 4.4, w: 1.79, base: 1.26, mass: 1.15, share: 4, acc: 2.1 },
+    { id: "milano", len: 3.95, w: 1.66, base: 1.23, mass: 1, share: 4, acc: 2.2 },
+    { id: "compact", len: 2.75, w: 1.6, base: 0.95, mass: 0.8, share: 2, acc: 2.2 },
+    { id: "lct", len: 6.1, w: 2.2, base: 1.76, mass: 3.6, share: 1.6, acc: 1.4, big: true },
+    { id: "kei", len: 3.39, w: 1.5, base: 1.09, mass: 0.75, share: 3, acc: 1.8 },
   ];
   const PAINTS = ["#e9e7e1", "#c9ccd0", "#8d939a", "#26282c", "#2f4a72", "#7d2320", "#c8bd9f", "#3d5a4a"];
   const FLAG = { brake: 1, left: 2, right: 4, hazard: 8, horn: 16 };
   // Autos je Fahrer im Umkreis
-  const AMOUNT = [0, 10, 20, 32], CAP = 72;
-  const NEAR = 330, GONE = 390;
+  const AMOUNT = [0, 18, 44, 62], CAP = 124;
+  const NEAR = 290, GONE = 340;
 
   /* ---------- Netz ---------- */
   let net;
@@ -42,30 +42,93 @@
         ...NET.lanes.map(([id, index, speed, at, p], i) => make(p, { i, id, index, speed: speed / 3.6, at, lane: true })),
         ...NET.turns.map(([from, to, at, kind, rule, p], i) => make(p, { i: N + i, from, to, at, kind, rule, lane: false })),
       ];
+    ease(segs);
     for (const t of segs) if (!t.lane) (t.speed = min(segs[t.from].speed, segs[t.to].speed)), segs[t.from].out.push(t.i);
+    // Spitzkehren an schrägen Einmündungen schafft kein Auto: dort fährt der Verkehr anders weiter
+    for (const l of segs) if (l.lane && l.out.some((i) => segs[i].r > 3.2)) l.out = l.out.filter((i) => segs[i].r > 3.2);
     const cells = {};
     for (const t of segs) if (!t.lane) (cells[t.at] ??= []).push(t);
-    // Wie schnell geht jede Stelle: Seitenbeschleunigung höchstens 2,3 m/s²
+    // Wie schnell geht jede Stelle: Seitenbeschleunigung höchstens 2,9 m/s²
     for (const p of segs) {
       p.lim = [];
       for (let s = 0; s <= p.len + 2.9; s += 3) {
         const a = point(p, max(0, s - 3)), b = point(p, min(p.len, s)), c = point(p, min(p.len, s + 3)),
           l1 = hypot(b.x - a.x, b.z - a.z), l2 = hypot(c.x - b.x, c.z - b.z);
         const k = l1 > 0.5 && l2 > 0.5 ? abs(wrap(atan2(c.x - b.x, c.z - b.z) - atan2(b.x - a.x, b.z - a.z))) / ((l1 + l2) / 2) : 0;
-        p.lim.push(clamp(sqrt(2.3 / max(k, 1e-4)), 3.2, p.speed));
+        p.lim.push(clamp(sqrt(2.9 / max(k, 1e-4)), 3.2, p.speed));
       }
     }
-    // Welche Abbiegungen einer Kreuzung kommen sich in die Quere (auch beim Einfädeln in dieselbe Spur)
+    // Welche Abbiegungen einer Kreuzung kommen sich in die Quere (auch beim Einfädeln in dieselbe Spur).
+    // foe merkt sich, ab welcher Stelle die eigene Fahrt die andere nicht mehr stört
     for (const list of Object.values(cells)) {
       const P = list.map((t) => Array.from({ length: Math.ceil(t.len / 1.2) + 1 }, (_, i) => point(t, min(t.len, i * 1.2))));
-      list.forEach((t) => (t.foe = new Set()));
+      list.forEach((t) => (t.foe = new Map()));
       list.forEach((a, i) => list.forEach((b, j) => {
         if (j <= i || a.from === b.from) return;
-        if (a.to === b.to || P[i].some((p) => P[j].some((q) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < 6.8))) a.foe.add(b.i), b.foe.add(a.i);
+        let ea = -1, eb = -1;
+        P[i].forEach((p, m) => P[j].forEach((q, n) => {
+          if ((p.x - q.x) ** 2 + (p.z - q.z) ** 2 < 6.8) (ea = max(ea, m * 1.2)), (eb = max(eb, n * 1.2));
+        }));
+        if (a.to === b.to) {
+          // Wer schon auf der gemeinsamen Linie fährt, dem folgt der Nächste einfach mit Abstand
+          const joined = (A, B, l) => {
+            let m = A.length - 1;
+            while (m > 0 && B.some((q) => hypot(A[m - 1].x - q.x, A[m - 1].z - q.z) < 1 && A[m - 1].ux * q.ux + A[m - 1].uz * q.uz > 0.9)) m--;
+            return min(l, m * 1.2);
+          };
+          (ea = joined(P[i], P[j], a.len)), (eb = joined(P[j], P[i], b.len));
+        }
+        if (ea >= 0) a.foe.set(b.i, ea), b.foe.set(a.i, eb);
       }));
     }
     const homes = segs.filter((p) => p.lane && p.len > 62);
     return (net = { segs, homes, version: NET.version });
+  }
+  /* Im Netz treffen Spuren an Ecken teils fast im rechten Winkel aufeinander. Ein Auto kann so nicht fahren, es würde springen.
+     Deshalb geben die Spuren an ihren Enden ein Stück an die Abbiegung ab, und die ganze Strecke wird zu einem runden Bogen. */
+  function ease(segs) {
+    const lanes = segs.filter((p) => p.lane), turns = segs.filter((p) => !p.lane), dir = (p, s) => ((s = clamp(s, 0, p.len)), point(p, s));
+    for (const l of lanes) l.head = l.tail = 0;
+    for (const t of turns) {
+      const a = segs[t.from], b = segs[t.to], u = dir(a, a.len - 4), v = dir(b, 4), bend = abs(wrap(atan2(v.ux, v.uz) - atan2(u.ux, u.uz))), cut = bend < 0.12 ? 2 : bend < 0.6 ? 4 : 7;
+      a.tail = max(a.tail, min(cut, a.len * 0.3));
+      b.head = max(b.head, min(cut, b.len * 0.3));
+    }
+    const sub = (p, a, b) => {
+      const n = max(1, Math.ceil((b - a) / 0.5));
+      return Array.from({ length: n + 1 }, (_, i) => point(p, a + ((b - a) * i) / n));
+    };
+    const set = (p, l) => {
+      p.x = Float64Array.from(l, (q) => q.x);
+      p.z = Float64Array.from(l, (q) => q.z);
+      p.s = new Float64Array(l.length);
+      for (let i = 1; i < l.length; i++) p.s[i] = p.s[i - 1] + hypot(p.x[i] - p.x[i - 1], p.z[i] - p.z[i - 1]);
+      p.len = p.s[l.length - 1];
+    };
+    const bows = turns.map((t) => {
+      const a = segs[t.from], b = segs[t.to], raw = [...sub(a, a.len - a.tail, a.len), ...sub(t, 0, t.len), ...sub(b, 0, b.head)];
+      // Gleichmäßig verteilen, dann glätten; die ersten und letzten Punkte bleiben auf der Spur
+      const flat = { x: [], z: [], s: [] };
+      for (const q of raw) {
+        const n = flat.x.length, d = n ? hypot(q.x - flat.x[n - 1], q.z - flat.z[n - 1]) : 0;
+        if (n && d < 0.01) continue;
+        flat.x.push(q.x), flat.z.push(q.z), flat.s.push(n ? flat.s[n - 1] + d : 0);
+      }
+      const len = flat.s[flat.s.length - 1], n = max(4, Math.round(len / 0.5));
+      let l = Array.from({ length: n + 1 }, (_, i) => point(flat, (len * i) / n));
+      for (let k = 0; k < 60; k++) l = l.map((q, i) => (i < 2 || i > n - 2 ? q : { x: (l[i - 1].x + 2 * q.x + l[i + 1].x) / 4, z: (l[i - 1].z + 2 * q.z + l[i + 1].z) / 4 }));
+      return l;
+    });
+    for (const l of lanes) set(l, sub(l, l.head, l.len - l.tail));
+    turns.forEach((t, i) => {
+      set(t, bows[i]);
+      // Engster Radius des Bogens
+      t.r = 99;
+      for (let k = 2; k < t.x.length; k++) {
+        const a = atan2(t.x[k - 1] - t.x[k - 2], t.z[k - 1] - t.z[k - 2]), b = atan2(t.x[k] - t.x[k - 1], t.z[k] - t.z[k - 1]);
+        t.r = min(t.r, (t.s[k] - t.s[k - 2]) / 2 / max(1e-4, abs(wrap(b - a))));
+      }
+    });
   }
   function point(p, s) {
     let a = 0, b = p.s.length - 1;
@@ -142,7 +205,7 @@
     const S = net.segs, p = S[c.seg];
     if (p.lane) {
       // Lieber geradeaus; große Autos meiden Gassen
-      const list = p.out.map((i) => S[i]), w = list.map((t) => (t.kind === "s" ? 2.4 : 1) * (S[t.to].speed < 7 ? (kindOf(c).big ? 0.001 : 0.35) : 1));
+      const list = p.out.map((i) => S[i]), w = list.map((t) => (t.kind === "s" ? 2.4 : 1) * (S[t.to].speed < 7 ? (kindOf(c).big ? 0.001 : 0.35) : 1) / (1 + 2 * T.cars.filter((o) => o.seg === t.to && o.wait > 3).length));
       let r = rnd(T) * w.reduce((a, b) => a + b, 0), i = 0;
       while (i < w.length - 1 && (r -= w[i]) > 0) i++;
       c.next = list[i].i;
@@ -156,12 +219,14 @@
     for (let n = 0; n < 24; n++) {
       const p = net.homes[floor(rnd(T) * net.homes.length)], s = 27 + rnd(T) * (p.len - 54), at = point(p, s);
       if (p.speed < 7 && rnd(T) < 0.7) continue;
-      if (hypot(at.x - me.x, at.z - me.z) > NEAR - 30) continue;
+      // Nicht dorthin, wo sich schon eine Schlange bildet
+      if (T.cars.filter((c) => c.wait > 3 && c.seg === p.i).length > 1) continue;
+      if (hypot(at.x - me.x, at.z - me.z) > NEAR - 15) continue;
       // Nie vor den Augen: hinter dem Fahrer ab 130 m, vor ihm erst weit weg
       let ok = true;
       for (const h of people) {
         const dx = at.x - h.x, dz = at.z - h.z, d = hypot(dx, dz), ahead = dx * sin(h.heading) + dz * cos(h.heading) > -0.2 * d;
-        if (d < (first ? 45 : ahead ? 210 : 130)) ok = false;
+        if (d < (first ? 45 : ahead ? 200 : 110)) ok = false;
       }
       if (!ok || T.cars.some((c) => hypot(c.x - at.x, c.z - at.z) < 19)) continue;
       let k, r;
@@ -181,7 +246,7 @@
       // Feststeckende und verkeilte Autos verschwinden, sobald niemand in der Nähe ist
       if (d > GONE || (c.wait > 25 && d > 110) || (c.lost > 6 && d > 70) || c.lost > 40) drop(T, c);
     }
-    for (let r = T.filled ? 1 : want; r > 0; r--)
+    for (let r = T.filled ? 4 : want; r > 0; r--)
       for (const h of people) {
         if (T.cars.length >= CAP) break;
         if (T.cars.filter((c) => hypot(h.x - c.x, h.z - c.z) < NEAR).length < want) spawn(T, people, h, !T.filled);
@@ -189,12 +254,19 @@
     T.filled = true;
   }
 
+  /* Steht die Reservierung e der Abbiegung t noch im Weg? Wer die gemeinsame Stelle hinter sich hat, stört nicht mehr */
+  function blocks(e, t) {
+    const end = e.t.foe.get(t.i);
+    if (end === undefined) return false;
+    const c = e.c, s = c.seg === e.t.i ? c.s : c.seg === e.t.to ? e.t.len + c.s : -1;
+    return c.stall > 0 || abs(c.lat) > 0.6 || s - kindOf(c).len / 2 < end + 0.8;
+  }
   /* Darf das Auto in die Kreuzung? Reservierungen, die sich kreuzen, schließen sich aus */
   function enter(T, c, people, force) {
     const t = net.segs[c.next], K = kindOf(c);
     let list = T.held.get(t.at);
     if (!list) T.held.set(t.at, (list = []));
-    for (const e of list) if (t.foe.has(e.t.i)) return false;
+    for (const e of list) if (blocks(e, t)) return false;
     if (!force) {
       const claim = T.claims.get(t.at);
       if (claim && claim !== c && t.foe.has(claim.next)) return false;
@@ -479,5 +551,5 @@
     }
     return pose(c, c);
   }
-  return { KINDS, PAINTS, FLAG, AMOUNT, create, place, step, touch, pack, unpack, roll, pose, kindOf, build, along, paintOf: (c) => PAINTS[c.id & 7] };
+  return { KINDS, PAINTS, FLAG, AMOUNT, create, place, step, touch, pack, unpack, roll, pose, kindOf, build, along, blocks, paintOf: (c) => PAINTS[c.id & 7] };
 });

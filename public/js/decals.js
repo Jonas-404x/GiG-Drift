@@ -43,7 +43,10 @@ export function plateTex(l) {
       g.fillStyle = "#16161a";
       fit(g, l.pText || " ", 545, 118, 840, `600 172px "IBM Plex Mono",monospace`);
     });
-  return canvasTex(660, 330, (g, w, h) => {
+  return canvasTex(660, 330, (g, w, h) => drawPlate(g, w, h, l));
+}
+/* Japanisches Kennzeichen; auch für die vielen kleinen Schilder im Verkehr */
+export function drawPlate(g, w, h, l) {
     const [bg, ink] = STYLE[l.plate] || STYLE.jp;
     g.fillStyle = bg;
     g.fillRect(0, 0, w, h);
@@ -68,7 +71,6 @@ export function plateTex(l) {
     g.font = `600 178px "IBM Plex Sans",sans-serif`;
     [172, 290, 438, 556].forEach((x, i) => g.fillText(s[i], x, 216));
     if (n.length === 4) g.fillRect(345, 206, 38, 15);
-  });
 }
 export const bannerTex = (text, color) => {
   const t = canvasTex(1536, 128, (g, w, h) => {

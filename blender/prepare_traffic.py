@@ -154,6 +154,22 @@ for key, G in groups.items():
     a = Vector([min(p[i] for p in P) for i in range(3)]); b = Vector([max(p[i] for p in P) for i in range(3)])
     W[key] = (a, b, G)
 print("RAD", {str(k): [[round(v, 3) for v in e] for e in w[:2]] for k, w in W.items()})
+# Manche Vorlagen haben eingeschlagene oder schräge Räder: jede Ecke gerade stellen, sonst eiern sie beim Drehen
+for key, (a, b, G) in list(W.items()):
+    c = (a + b) / 2
+    Q, A = [], []
+    for _, _, r, m, T in G:
+        for i in range(1, len(T) - 1):
+            p, q, s = T[0][0], T[i][0], T[i + 1][0]
+            Q.append((p + q + s) / 3); A.append((q - p).cross(s - p).length)
+    Q, A = np.array(Q), np.array(A); m0 = (Q * A[:, None]).sum(0) / A.sum()
+    ax = Vector(np.linalg.eigh(((Q - m0) * A[:, None]).T @ (Q - m0))[1][:, 0])
+    if ax.x < 0: ax = -ax
+    R = Matrix.Translation(c) @ ax.rotation_difference(Vector((1, 0, 0))).to_matrix().to_4x4() @ Matrix.Translation(-c)
+    print("GERADE", key, round(math.degrees(ax.angle(Vector((1, 0, 0)))), 1))
+    G = [(g[0], g[1], g[2], g[3], [(R @ p, u, R.to_3x3() @ n) for p, u, n in g[4]]) for g in G]
+    P = [t[0] for g in G for t in g[4]]
+    W[key] = (Vector([min(p[i] for p in P) for i in range(3)]), Vector([max(p[i] for p in P) for i in range(3)]), G)
 a, b, G = W[(True, True)]
 c = (a + b) / 2
 byMat = {}
