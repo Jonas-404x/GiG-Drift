@@ -1,5 +1,5 @@
 /* Kulisse hinter dem Auto in Menü und Garage: Abendhimmel über der Bucht, Fuji, Stadt, Masten, Lampions und Kirschblüten.
-   Das Panorama steht fest im Raum, nur die Sonne dreht in garage.js mit der Kamera mit: so entsteht Tiefe. */
+   Panorama und Sonne stehen fest im Raum. */
 import * as THREE from "three";
 import { canvasTex } from "./world.js";
 

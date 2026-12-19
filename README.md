@@ -1,6 +1,6 @@
 # GIG-DRIFT
 
-Freies JDM-Driften im Browser, ohne Ziel und ohne Runden: allein mit Bots, Splitscreen für 2–4, online mit Lobby-Code. Einsteigen geht auch mitten in der Fahrt. In der Garage lassen sich die Autos drehen, heranzoomen, öffnen, von innen ansehen und anpassen: Felgen, Höhe, Sturz, Spur, Lack für alle, dazu Anbauteile, Unterboden, Blitzer und Kennzeichen für den S15.
+Freies JDM-Driften im Browser, ohne Ziel und ohne Runden: allein mit Bots, in der offenen Stadt mit Verkehr, Splitscreen für 2–4, online mit Lobby-Code. Einsteigen geht auch mitten in der Fahrt. In der Garage lassen sich die Autos drehen, heranzoomen, öffnen, von innen ansehen und anpassen: Felgen, Höhe, Sturz, Spur, Lack für alle, Designs, Unterboden und Blitzer, je nach Auto dazu Anbauteile und Kennzeichen.
 
 ## Starten
 
@@ -45,9 +45,14 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 |---|---|
 | `public/shared/drift-physics.js` | Fahrphysik und Strecken, läuft in Browser und Node |
 | `public/shared/drift-game.js` | Regeln, Bots, Punkte (Format der GiG-Spiele) |
+| `public/shared/midori.js` | Midori City: Straßen, Höhen, Häuser, Kollision (Karte `midori-2.0`) |
+| `public/shared/drift-traffic.js`, `midori-net.js` | Verkehr in der Stadt und sein Straßennetz (gepackt mit `scripts/pack-net.cjs`) |
 | `public/shared/drift-tune.js` | Was sich am Auto einstellen lässt, geprüft in Browser und Server |
 | `server.js` | Lobby und rechnender Server (60 Takte/s, 20 Zustände/s) |
 | `public/js/race.js` | Fahrt: Welt, Autos, Kameras, Anzeige, Ton |
+| `public/js/traffic.js` | Zeichnet die Verkehrsautos, je Modell gesammelt |
+| `public/js/city.js`, `coast.js`, `midori-*.js` | Aussehen der Stadt |
+| `public/js/cityglow.js` | Abendlicht der Stadt: Laternen, Läden, Fuji und Meer nach Uhrzeit |
 | `public/js/session.js` | Lokale und Online-Sitzung mit Vorhersage |
 | `public/js/main.js` | Menü der eigenständigen Version |
 | `public/js/garage.js` | Garage: Kamera, Klappen, Innenraum, Autowechsel, Vorschaubilder |
@@ -63,12 +68,23 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/js/account.js`, `stats.js` | GiG-Konto und Fahrstatistik, siehe [ACCOUNT-INTEGRATION.md](ACCOUNT-INTEGRATION.md) |
 | `account-proxy.js` | Reicht Kontoanfragen an GiG Games weiter |
 | `public/js/cones.js` | Umfahrbare Pylonen |
-| `public/js/music.js` | Menümusik, live erzeugt |
+| `public/js/music.js` | Menümusik (Drift-Phonk), live erzeugt |
+| `public/js/livery.js` | Designs mit erfundenen Marken |
+| `public/js/nivo.js` | Anzeige für den Nivo Client unten links im Hauptmenü |
+| `public/audio/` | Aufnahmen und Quellen ([CREDITS.md](public/audio/CREDITS.md)) |
 | `public/models/` | Autos und Quellen ([CREDITS.md](public/models/CREDITS.md)) |
 | `blender/` | Skript, das geladene Modelle aufbereitet |
 | `tests/` | `npm test`; `node tests/mate.js CODE` schickt einen zweiten Fahrer in eine Lobby |
 
-Start ohne Menü: `/?start=solo&track=yard&bots=5&level=1`
+Start ohne Menü: `/?start=solo&track=yard&bots=5&level=1` oder `/?start=solo&track=city&traffic=3`
+
+## Verkehr und Bots
+
+In Midori City fahren keine Bots, sondern gewöhnliche Autos. Der Host stellt die Menge ein: Aus, Wenig, Normal, Viel. Sie folgen festen Spuren mit Linksverkehr, halten Abstand, reservieren Kreuzungen, weichen Fahrern aus und finden nach einem Stoß zurück. Ein Auto ist nur eine Stelle auf seiner Spur, deshalb bleibt das Netzpaket klein.
+
+Auf den anderen Strecken fahren Bots. Sie lassen Menschen Platz, überholen mit Abstand, bremsen hinter ihnen und machen nach hinten frei (`manners` in `drift-game.js`).
+
+Modelle für den Verkehr: `blender/prepare_traffic.py`, danach für den Kei-Truck `blender/debadge_kei.py`.
 
 ## Online stellen (Render)
 

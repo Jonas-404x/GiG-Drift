@@ -17,10 +17,10 @@ Die Schriften (IBM Plex) hat GiG schon. Beide Projekte nutzen three r180.
 ## 2. Server (`server.js` von GiG)
 
 - `GAMES` ergänzen: `drift: require("./public/drift/shared/drift-game.js")`, dazu `"drift"` in `ORDER`.
-- `DEFAULT_SETTINGS.drift = { track: "yard", bots: 3, level: 1, collisions: true }`.
+- `DEFAULT_SETTINGS.drift = { track: "yard", bots: 3, level: 1, traffic: 2, collisions: true }`.
 - Im `settings`-Ereignis die Felder prüfen. Vorlage: `cleanSettings` in `server.js` hier.
 - `controls` braucht nichts Neues: genutzt werden `axis`, `throttle`, `drift`, `tilt` (Nitro) und `seq`.
-- `init`, `tick`, `input`, `view`, `score`, `detail`, `duration`, `meta` haben das GiG-Format. Bots heißen `bot:1` usw.; GiG erlaubt bisher 3, das Spiel kann 7.
+- `init`, `tick`, `input`, `view`, `score`, `detail`, `duration`, `meta` haben das GiG-Format. Bots heißen `bot:1` usw.; GiG erlaubt bisher 3, das Spiel kann 7. In der Stadt gibt es keine Bots, dafür `traffic` (0 bis 3); `view()` schickt ihn in jedem dritten Zustand mit.
 - Lackfarben der Spieler: `options.looks = { [id]: { car, paint, rim } }` an `init` geben, sie stehen dann in `meta.looks`.
 - Mehr am Auto: `look` darf alle Felder aus `BASE` in `drift-tune.js` tragen. Auf dem Server mit `GiGDriftTune.clean(look, car, vorher)` prüfen (Vorlage: `cleanLook`). Fehlende Felder bedeuten Serienzustand.
 - Licht, Blinker, Blitzer, Hupe: Eingabe `{ action: "lights", value: 0…127 }`, die Bits stehen in `LIGHT`. GiG muss die Aktion an `input` durchreichen.
@@ -36,6 +36,8 @@ Vor allen Modulen:
 <script type="importmap">{"imports":{"three":"/vendor/three.module.min.js","three/addons/":"/vendor/three-addons/"}}</script>
 <script src="/drift/shared/drift-physics.js"></script>
 <script src="/drift/shared/drift-tune.js"></script>
+<script src="/drift/shared/midori-net.js"></script>
+<script src="/drift/shared/drift-traffic.js"></script>
 <script src="/drift/shared/drift-game.js"></script>
 <link rel="stylesheet" href="/drift/drift.css">
 ```

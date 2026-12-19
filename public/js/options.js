@@ -85,4 +85,22 @@ export const CREDITS = [
   ["GTR-r34", "ARjun.JS", "gtr-r34-f040d64eefbb41fc9766aef2fd1f0f0a"],
   ["BMW M3 E46", "mmcworks", "none-f1b00ff37d504629b10031da32bc7497"],
   ["Lamborghini Centenario LP-770 Interior SDC", "Lambo_SC04", "none-d679af35b5694301a185c7454a700c73"],
+  // Verkehr
+  ["Kiri '10", "DanielZhabotinsky", "none-7fd6e15785fa4aa9bfd6e31eb7c97ba6"],
+  ["Kiri '86", "DanielZhabotinsky", "none-5c17c582ef9549798f694b660feea42a"],
+  ["Milano '95", "DanielZhabotinsky", "none-122a22d210234596ad23623588d0d166"],
+  ["Compact '07", "DanielZhabotinsky", "none-25c6874d173a4f6ca63e150bbd505686"],
+  ["LCT 3000 '07", "DanielZhabotinsky", "none-3be03b6a43aa41898c9ca806b8787052"],
+  ["Mitsubishi Minicab 2005", "own.guest", "none-0203f5e1bda44380914a2280e4d99689"],
+  // Felgen
+  ["TE37v MarkII", "Gaby4545", "none-044c3aaceecc46689daf3b52a6cd0fb1"],
+  ["Work Equip 03 Wheel", "Juff22", "none-014a2475020b4d44b2fa8461d7a26c1a"],
+  ["Work Meister S1 3P Wheel", "alexanderlyreo", "none-7205c04f3cb24a7dbdaf6a304fb31f21"],
+  ["BBS LM", "Lexyc16", "none-93fbcf56ebab4be99f00b8b1246b6010"],
+  ["Enkei Nt03+m Wheels", "flathat3d", "none-6d31c56557b945a5abd4015884461dc4"],
+  ["Spoon SW388", "TinoD2", "none-069b86d4b4a2492e92eb3349805479f9"],
+  ["Mugen M7", "TinoD2", "none-3efc6a0cb9cc44d9adf24e226991a261"],
+  ["BBS RS16", "TinoD2", "none-4e50d45e5ff04d00927a50c150e088c1"],
+  ["Enkei Riverge", "jonver87", "none-e6a0a56973f54bcbad02188ae6fe70f9"],
+  ["[Free] Racing Car Wheel #01", "rprispil", "none-1fb3d9967a514050aa20cf36d20cbba1"],
 ];

@@ -227,7 +227,8 @@ const bindRows = () => `<h2>Tasten</h2>${tabs([["solo", "Allein und online"], ["
   <button class="row solo" data-act="unbind"><span>Tasten auf Standard setzen</span></button>
   <p class="keys">Gamepad: <kbd>RT</kbd> Gas, <kbd>LT</kbd> Bremse, <kbd>A</kbd> Handbremse, <kbd>X</kbd> Nitro, <kbd>B</kbd> Kamera, <kbd>Y</kbd> zurücksetzen, rechter Stick umsehen, Steuerkreuz oben Blitzer, unten Licht</p>`;
 const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Autos berühren sich", "collide", save.drift.collisions)}<button class="row" data-act="resetopt"><span>Alle Einstellungen zurücksetzen</span></button></div>
-  <h2>Automodelle</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>`;
+  <h2>Autos und Felgen</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>
+  <h2>Klang</h2><div class="credits"><p>Reifen nach Aufnahmen von audible-edge (<a href="https://freesound.org/people/audible-edge/" target="_blank" rel="noopener">Freesound</a>, CC0)</p><p>Auspuffraum aus engine-sim, © 2022 AngeTheGreat (Ange Yaghi), <a href="audio/CREDITS.md" target="_blank" rel="noopener">MIT-Lizenz</a></p></div>`;
 
 const SCREENS = {
   home: () => `<div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div>

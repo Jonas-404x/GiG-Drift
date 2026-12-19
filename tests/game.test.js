@@ -75,3 +75,32 @@ test("Ungültige Einstellungen werden begrenzt", () => {
   assert.equal(g.level, 0);
   assert.equal(Object.keys(g.players).length, 8);
 });
+
+test("Bots rammen einen langsamen oder stehenden Menschen nicht", () => {
+  const hit = P.collide;
+  for (const track of ["wangan", "touge"])
+    for (const park of [false, true]) {
+      const g = G.init(["a"], 0, { settings: { drift: { track, bots: 6, level: 1 } } }), a = g.players.a, r = { connected: new Set(["a"]), controls: {} };
+      let hard = 0;
+      P.collide = (x, y) => {
+        const v = hit(x, y);
+        // Der Start im Pulk zählt nicht
+        if (v > 8 && (x === a || y === a) && now > 12000) hard++;
+        return v;
+      };
+      let now = 0;
+      try {
+        for (let i = 0; i < 60 * 60; i++) {
+          now += 1000 / 60;
+          const c = G.botControls({ ...g, players: {} }, "bot:2", a);
+          if (park && i > 240) c.throttle = a.speed > 1 ? -1 : 0;
+          else if (a.speed > 11) c.throttle = Math.min(c.throttle, 0);
+          r.controls.a = { ...c, seq: 0 };
+          G.tick(g, DT, now, r);
+        }
+      } finally {
+        P.collide = hit;
+      }
+      assert.ok(hard <= 1, `${track} ${park ? "geparkt" : "langsam"}: ${hard} harte Stöße`);
+    }
+});
