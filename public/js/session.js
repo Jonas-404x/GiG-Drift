@@ -7,7 +7,7 @@
    traffic = Verkehrsautos [{id,x,z,heading,v,flags}], leer außerhalb der Stadt.
    roster und cars können sich während der Fahrt ändern (online steigen Leute ein und aus). */
 import { BOT_LOOKS } from "./car.js";
-const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TR = window.GiGDriftTraffic;
+const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TR = window.GiGDriftTraffic, PK = window.GiGDriftParked;
 const STEP = 1000 / 60;
 const IDLE = { axis: 0, throttle: 0, drift: false, tilt: 0, seq: 0 };
 
@@ -24,7 +24,7 @@ export class LocalSession {
     this.online = false;
     this.clock = 0;
     this.startsAt = countdown;
-    this.state = G.init(players.map((p) => p.id), countdown, { settings: { drift: settings }, looks: Object.fromEntries(players.map((p) => [p.id, p.look])) });
+    this.state = G.init(players.map((p) => p.id), countdown, { seed: Math.floor(Math.random() * 1e5), settings: { drift: settings }, looks: Object.fromEntries(players.map((p) => [p.id, p.look])) });
     this.track = this.state.track;
     this.meta = G.meta(this.state);
     this.humans = players.map((p) => p.id);
@@ -94,7 +94,7 @@ export class OnlineSession {
     this.online = true;
     this.round = room.round;
     this.meta = room.round.meta;
-    this.track = G.trackOf(this.meta.track);
+    this.track = PK.over(G.trackOf(this.meta.track), this.meta.parked ?? NaN);
     this.startsAt = room.round.startsAt;
     this.humans = room.round.roster.map((e) => e.id).filter((id) => id === net.id || id.startsWith(net.id + "#")).sort((a, b) => seatOf(a) - seatOf(b));
     this.phase = room.phase;

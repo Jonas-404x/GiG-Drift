@@ -7,7 +7,7 @@ Das Spiel bringt kein Menü mit, wenn GiG es startet: GiG liefert Lobby, Einstel
 | Von hier | Nach GiG |
 |---|---|
 | `public/shared/*.js` | `public/drift/shared/` |
-| `public/js/` ohne `main.js`, `garage.js`, `tuning.js`, `options.js`, `bench.js`, `music.js`, `net.js`, `autopilot.js`, `account.js`, `stats.js`, `backdrop.js` | `public/drift/js/` |
+| `public/js/` ohne `main.js`, `tuning.js`, `options.js`, `bench.js`, `music.js`, `net.js`, `autopilot.js`, `account.js`, `stats.js` (`garage.js` und `backdrop.js` müssen mit, die Werkstatt nutzt deren Kamerafahrten) | `public/drift/js/` |
 | `public/models/` samt `CREDITS.md` (Namensnennung ist Pflicht) | `public/drift/models/` |
 | `node_modules/three/examples/jsm` (nur `postprocessing/`, `shaders/`, `loaders/GLTFLoader.js`, `loaders/DRACOLoader.js`, `libs/draco/gltf/`, `utils/BufferGeometryUtils.js`, `math/`) | `public/vendor/three-addons/` |
 | Abschnitt „Anzeige beim Fahren“ aus `public/css/style.css` (ab `.view`), dazu `#touch` | eigene Datei `public/drift/drift.css` |
@@ -38,6 +38,7 @@ Vor allen Modulen:
 <script src="/drift/shared/drift-tune.js"></script>
 <script src="/drift/shared/midori-net.js"></script>
 <script src="/drift/shared/drift-traffic.js"></script>
+<script src="/drift/shared/drift-parked.js"></script>
 <script src="/drift/shared/drift-game.js"></script>
 <link rel="stylesheet" href="/drift/drift.css">
 ```
@@ -76,6 +77,8 @@ let last = performance.now();
 ```
 
 Große Karte: `race.onmap` aufrufen lassen, wenn sie aufgehen soll (Klick auf die Minimap), und für die Taste M auf die Aktion `map` aus `input.js` hören. Dann `new BigMap(race, onclose)` aus `map.js` öffnen; Vorlage ist `openMap` in `main.js`. Das Aussehen der Karte steht in `public/css/style.css` unter `#bigmap` und `.bm-*`. Ohne das läuft alles andere trotzdem, einschließlich Minimap und Pfeil zu Mitfahrern.
+
+Werkstatt Kita Works: erscheint nur, wenn `onshop(n)` an `Race` übergeben wird. Vorlage sind `workshop` und `pickup` in `main.js`.
 
 Beim Einbau zu prüfen:
 

@@ -1,6 +1,6 @@
 # GIG-DRIFT
 
-Freies JDM-Driften im Browser, ohne Ziel und ohne Runden: allein mit Bots, in der offenen Stadt mit Verkehr, Splitscreen für 2–4, online mit Lobby-Code. Einsteigen geht auch mitten in der Fahrt. In der Garage lassen sich die Autos drehen, heranzoomen, öffnen, von innen ansehen und anpassen: Felgen, Höhe, Sturz, Spur, Lack für alle, Designs, Unterboden und Blitzer, je nach Auto dazu Anbauteile und Kennzeichen.
+Freies JDM-Driften im Browser, ohne Ziel und ohne Runden: allein mit Bots, in der offenen Stadt mit Verkehr, Splitscreen für 2–4, online mit Lobby-Code, auch zu zweit bis viert an einem PC. Einsteigen geht auch mitten in der Fahrt. In der Garage lassen sich die Autos drehen, heranzoomen, öffnen, von innen ansehen und anpassen: Felgen, Höhe, Sturz, Spur, Lack für alle, Designs, Unterboden und Blitzer, je nach Auto dazu Anbauteile und Kennzeichen.
 
 ## Starten
 
@@ -49,9 +49,12 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/shared/midori.js` | Midori City: Straßen, Höhen, Häuser, Kollision (Karte `midori-2.0`) |
 | `public/shared/drift-traffic.js`, `midori-net.js` | Verkehr in der Stadt und sein Straßennetz (gepackt mit `scripts/pack-net.cjs`) |
 | `public/shared/drift-tune.js` | Was sich am Auto einstellen lässt, geprüft in Browser und Server |
+| `public/shared/drift-parked.js` | Parkende Autos: welche Stellplätze heute belegt sind, samt Kollision |
 | `server.js` | Lobby und rechnender Server (60 Takte/s, 20 Zustände/s) |
 | `public/js/race.js` | Fahrt: Welt, Autos, Kameras, Anzeige, Ton |
 | `public/js/traffic.js` | Zeichnet die Verkehrsautos, je Modell gesammelt |
+| `public/js/parked.js` | Zeichnet die parkenden Tuning-Autos |
+| `public/js/shop.js`, `zone.js` | Werkstatt Kita Works: Umbau in der laufenden Fahrt |
 | `public/js/city.js`, `coast.js`, `midori-*.js` | Aussehen der Stadt |
 | `public/js/cityglow.js` | Abendlicht der Stadt: Laternen, Läden, Fuji und Meer nach Uhrzeit |
 | `public/js/session.js` | Lokale und Online-Sitzung mit Vorhersage |
@@ -78,7 +81,7 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/audio/` | Aufnahmen und Quellen ([CREDITS.md](public/audio/CREDITS.md)) |
 | `public/models/` | Autos und Quellen ([CREDITS.md](public/models/CREDITS.md)) |
 | `blender/` | Skript, das geladene Modelle aufbereitet |
-| `tests/` | `npm test`; `node tests/mate.js CODE` schickt einen zweiten Fahrer in eine Lobby |
+| `tests/` | `npm test`; `node tests/mate.js CODE` schickt einen zweiten Fahrer in eine Lobby, `node tests/mate.js CODE http://localhost:8095 2` gleich zwei an einem PC |
 
 Start ohne Menü: `/?start=solo&track=yard&bots=5&level=1` oder `/?start=solo&track=city&traffic=3`
 
@@ -89,6 +92,16 @@ In Midori City fahren keine Bots, sondern gewöhnliche Autos. Der Host stellt di
 Auf den anderen Strecken fahren Bots. Sie lassen Menschen Platz, überholen mit Abstand, bremsen hinter ihnen und machen nach hinten frei (`manners` in `drift-game.js`).
 
 Modelle für den Verkehr: `blender/prepare_traffic.py`, danach für den Kei-Truck `blender/debadge_kei.py`.
+
+## Online zu mehreren an einem PC
+
+Unter Online oder in der Lobby die Spieler an diesem PC einstellen (1 bis 4). Eine Verbindung trägt dann mehrere Fahrer: der erste heißt wie die Verbindung, die übrigen `#2` bis `#4`. Eingaben aller Fahrer gehen in einem Paket, der Browser rechnet alle eigenen Autos voraus. Eine Lobby hat acht Plätze für Autos, egal auf wie viele PCs sie verteilt sind.
+
+## Kita Works und parkende Autos
+
+In Midori City in die Halle fahren und auf der Arbeitszone anhalten: `E` (Splitscreen rechts `Enter`, Gamepad `Y`) öffnet den Umbau am eigenen Auto. Erst Speichern übernimmt ihn, für die Mitspieler und für das Konto. Abbrechen stellt alles zurück.
+
+Parkende Autos stehen auf den Plätzen, die die Karte mit `parkedSuggested` vorschlägt. Welche belegt sind, folgt aus einer Zahl der Runde (`meta.parked`), also bei allen gleich. Die Kartendateien bleiben dafür unverändert.
 
 ## Online stellen (Render)
 

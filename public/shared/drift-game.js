@@ -2,9 +2,9 @@
    Freies Driften: kein Ziel, keine Runden. Wer will, sammelt Drift-Punkte. Einsteigen geht jederzeit (join/leave).
    Dieselbe Datei läuft im Browser (Einzelspieler, Splitscreen) und auf dem Server (online). */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"), require("./drift-traffic.js"));
-  else root.GiGDriftGame = factory(root.GiGDriftPhysics, root.GiGDriftTraffic);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (P, TR) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"), require("./drift-traffic.js"), require("./drift-parked.js"));
+  else root.GiGDriftGame = factory(root.GiGDriftPhysics, root.GiGDriftTraffic, root.GiGDriftParked);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (P, TR, PK) {
   "use strict";
   const { clamp, wrap } = P;
   const MAX = 8;
@@ -202,7 +202,9 @@
         // In der Stadt gehören die Straßen dem Verkehr, Bots gibt es nur auf den anderen Strecken
         city = trackOf(s.track).lot?.city,
         bots = city ? 0 : Math.min(num(s.bots, 0, 7, 0), MAX - ids.length),
-        g = { track: trackOf(s.track), level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, looks: options.looks || {}, startsAt, players: {} };
+        // Dieselbe Zahl bestimmt bei allen, wo heute Autos parken
+        parked = city ? (Number.isInteger(options.seed) ? options.seed : (startsAt % 99991) + 1) : null,
+        g = { track: PK.over(trackOf(s.track), parked ?? NaN), parked, level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, looks: options.looks || {}, startsAt, players: {} };
       const all = [...ids, ...Array.from({ length: bots }, (_, i) => "bot:" + (i + 1))];
       all.forEach((id, i) => (g.players[id] = driver(g, i, startsAt, carOf(id, g.looks[id]))));
       if (city && num(s.traffic, 0, 3, 2)) g.traffic = TR.create(city, num(s.traffic, 0, 3, 2), (startsAt % 99991) + 1);
@@ -228,7 +230,7 @@
     },
     // Endlich, weil GiG ein Ende erwartet; eine Stunde reicht zum Rumfahren
     duration: () => 3600,
-    meta: (g) => ({ track: g.track.id, level: g.level, collisions: g.collisions, looks: g.looks }),
+    meta: (g) => ({ track: g.track.id, parked: g.parked, level: g.level, collisions: g.collisions, looks: g.looks }),
     input(g, id, input, now) {
       const p = g.players[id];
       if (p && input.action === "lights" && Number.isInteger(input.value) && input.value >= 0 && input.value < 128) {

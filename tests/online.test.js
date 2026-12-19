@@ -8,7 +8,7 @@ const G = require("../public/shared/drift-game.js"), P = require("../public/shar
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test("Vorhersage bleibt bei 160 ms Ping nah am Server", { timeout: 60000 }, async (t) => {
-  globalThis.window = { GiGDriftGame: G, GiGDriftPhysics: P, GiGDriftTune: require("../public/shared/drift-tune.js") };
+  globalThis.window = { GiGDriftGame: G, GiGDriftPhysics: P, GiGDriftTune: require("../public/shared/drift-tune.js"), GiGDriftParked: require("../public/shared/drift-parked.js") };
   const { OnlineSession } = await import("../public/js/session.js");
   const srv = createServer();
   await new Promise((r) => srv.server.listen(0, "127.0.0.1", r));
@@ -62,7 +62,7 @@ test("Vorhersage bleibt bei 160 ms Ping nah am Server", { timeout: 60000 }, asyn
 });
 
 test("Splitscreen online: beide eigenen Autos werden vorausberechnet", { timeout: 40000 }, async (t) => {
-  globalThis.window = { GiGDriftGame: G, GiGDriftPhysics: P, GiGDriftTune: require("../public/shared/drift-tune.js"), GiGDriftTraffic: require("../public/shared/drift-traffic.js") };
+  globalThis.window = { GiGDriftGame: G, GiGDriftPhysics: P, GiGDriftTune: require("../public/shared/drift-tune.js"), GiGDriftTraffic: require("../public/shared/drift-traffic.js"), GiGDriftParked: require("../public/shared/drift-parked.js") };
   const { OnlineSession } = await import("../public/js/session.js");
   const srv = createServer();
   await new Promise((r) => srv.server.listen(0, "127.0.0.1", r));

@@ -2,6 +2,7 @@
    Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
 import * as THREE from "three";
 import { Traffic } from "./traffic.js";
+import { Parked } from "./parked.js";
 import { buildWorld, makeRaceEnv, lookAt } from "./world.js";
 import { Car, loadCar, loadBest, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
@@ -11,7 +12,8 @@ import { Hud } from "./hud.js";
 import { chart, Guide } from "./map.js";
 import { Trail } from "./trail.js";
 import { audio } from "./engine-audio.js";
-import { Shop, parked } from "./shop.js";
+import { Shop } from "./shop.js";
+import { parked } from "./zone.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
 const LAYOUT = {
@@ -254,7 +256,11 @@ export class Race {
     await pause();
     if (this.dead) return;
     this.fx = new Effects(scene, this.world.mood, q, this.opt?.smoke ?? 1);
-    if (S.track.lot?.city) await (this.traffic = new Traffic(scene, q, this.potato)).load(this.base);
+    if (S.track.lot?.city) {
+      this.curbside = (S.track.parked || []).filter((p) => !p.tuner);
+      this.lots = new Parked(scene, S.track.parked || [], q, this.potato);
+      await Promise.all([(this.traffic = new Traffic(scene, q, this.potato)).load(this.base), this.lots.load(this.base).catch((e) => console.warn("Parkende Autos:", e))]);
+    }
     this.chart = chart(S.track, !this.potato && q > 0);
     if (n === 1) this.trail = new Trail(scene, (x, z, ti) => (this.world.H.xz ? this.world.H.xz(x, z) : this.world.H.road(P.nearest(S.track, x, z, ti).at)));
     if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
@@ -474,7 +480,9 @@ export class Race {
     if (this.views.length === 1) for (const c of this.cars.values()) c.setFar(this.views[0].camera.position.distanceTo(c.group.position) > this.reach() + (c.isFar ? -2 : 2));
     this.cones?.update(dt, list.map((l) => l.s));
     if (this.traffic) {
-      this.traffic.update(dt, S.traffic, this.views.map((v) => v.camera), H.xz, this.world.mood.lit);
+      const cams = this.views.map((v) => v.camera);
+      this.traffic.update(dt, this.curbside.length ? [...S.traffic, ...this.curbside] : S.traffic, cams, H.xz, this.world.mood.lit);
+      this.lots.update(cams, H.xz);
       if (!first) this.street(dt);
     }
     this.world.update(this.t, this.views[0].camera);
@@ -492,6 +500,8 @@ export class Race {
     if (this.traffic) {
       this.traffic.dispose();
       (this.traffic = new Traffic(this.scene, q, this.potato)).load(this.base).catch(() => {});
+      this.lots.dispose();
+      (this.lots = new Parked(this.scene, S.track.parked || [], q, this.potato)).load(this.base).catch(() => {});
     }
     this.world=buildWorld(this.scene,S.track,P,q,this.hour,this.potato);
     if(changeDetail) this.light();
@@ -557,6 +567,7 @@ export class Race {
     this.fx?.dispose();
     this.cones?.dispose();
     this.traffic?.dispose();
+    this.lots?.dispose();
     this.trail?.dispose();
     this.world?.dispose();
     this.env?.vehicle?.dispose();

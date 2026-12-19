@@ -7,7 +7,7 @@ import { canvasTex } from "./world.js";
 import { drawPlate } from "./decals.js";
 import { loadModel, onCar, onGround, beamTex, shadowTex, BEAM_W, BEAM_L } from "./car.js";
 const TR = window.GiGDriftTraffic, F = TR.FLAG;
-const MAX = 130;
+const MAX = 220, STILL = window.GiGDriftParked.FLAG; // Verkehr und parkende Autos zusammen
 /* Aus blender/prepare_traffic.py: Radradius, Achsen [x, y, z] vorn und hinten, Lampe */
 const SIZE = {
   kiri10: { r: 0.303, axle: [[0.711, 0.303, 1.445], [0.711, 0.303, -1.3]], eye: 2.12 },
@@ -186,9 +186,12 @@ export class Traffic {
         cam.getWorldDirection(V);
         if (l < 22 || dx * V.x + dz * V.z > l * 0.2) seen = true;
       }
-      if (!seen || d > far) continue;
+      const still = c.flags & STILL, on = lit && !still;
+      if (!seen || d > (still ? (this.potato ? 100 : [120, 150, 190][this.q]) : far)) continue;
       const i = (c.id >> 3) & 7, K = this.kinds[i], S = TR.KINDS[i], sh = Math.sin(c.heading), ch = Math.cos(c.heading);
-      const yf = height(c.x + sh * S.base, c.z + ch * S.base), yr = d < 160 ? height(c.x - sh * S.base, c.z - ch * S.base) : yf;
+      // Wer parkt, steht immer auf demselben Boden
+      if (still && c.hill !== height) (c.hill = height), (c.yf = height(c.x + sh * S.base, c.z + ch * S.base)), (c.yr = height(c.x - sh * S.base, c.z - ch * S.base));
+      const yf = still ? c.yf : height(c.x + sh * S.base, c.z + ch * S.base), yr = still ? c.yr : d < 160 ? height(c.x - sh * S.base, c.z - ch * S.base) : yf;
       // Nickt beim Bremsen leicht nach vorn
       let w = this.spin.get(c.id);
       if (!w) this.spin.set(c.id, (w = { a: 0, dip: 0, turn: 0, h: c.heading }));
@@ -202,12 +205,12 @@ export class Traffic {
       B.compose(V.set(c.x, (yf + yr) / 2, c.z), Q, ONE);
       M.multiplyMatrices(B, new THREE.Matrix4().makeRotationX(w.dip));
       const warn = c.flags & F.hazard, left = warn || c.flags & F.left ? blink : 0, right = warn || c.flags & F.right ? blink : 0;
-      const isNear = d < near;
+      const isNear = d < (still ? near * 0.4 : near);
       for (const m of isNear ? K.near : K.far) {
         const n = m.count++;
         m.setMatrixAt(n, isNear ? M : B);
         if (m.instanceColor) m.setColorAt(n, C.set(TR.paintOf(c)));
-        if (m.lit) m.lit.setXYZW(n, lit ? 5 : 0.15, (lit ? 1.6 : 0) + (c.flags & F.brake ? 7 : 0), left * 6, right * 6);
+        if (m.lit) m.lit.setXYZW(n, on ? 5 : still ? 0.02 : 0.15, (on ? 1.6 : 0) + (c.flags & F.brake ? 7 : 0), left * 6, right * 6);
       }
       if (isNear)
         for (let a = 0; a < 4; a++) {
@@ -228,7 +231,7 @@ export class Traffic {
         M.makeScale(S.w * 1.62, 1, S.len * 1.28).premultiply(B);
         M.elements[13] += 0.03;
         this.shade.setMatrixAt(this.shade.count++, M);
-        if (lit) {
+        if (on) {
           M.makeTranslation(0, 0.07, K.eye + BEAM_L / 2).premultiply(B);
           this.beams.setMatrixAt(this.beams.count++, M);
         }
@@ -242,7 +245,7 @@ export class Traffic {
       if (m.lit) m.lit.needsUpdate = true;
       if (m.no) m.no.needsUpdate = true;
     }
-    if (this.spin.size > 160) for (const [id, w] of this.spin) if (this.t - w.at > 5) this.spin.delete(id);
+    if (this.spin.size > 300) for (const [id, w] of this.spin) if (this.t - w.at > 5) this.spin.delete(id);
   }
   dispose() {
     this.dead = true;
