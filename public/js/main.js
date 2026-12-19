@@ -195,11 +195,11 @@ function renderInfo() {
 /* ---------- Bausteine ---------- */
 const ICON = { back: icon("back"), next: icon("next"), copy: icon("copy") };
 const head = (t, jp) => `<header><button class="icon" data-act="back" aria-label="Zurück">${ICON.back}</button><h1>${t}</h1><span class="jp" lang="ja" aria-hidden="true">${jp}</span></header>`;
-const stepper = (label, key, text) => `<div class="row"><span>${label}</span><div class="step"><button data-act="step" data-k="${key}" data-d="-1" aria-label="${label} weniger">−</button><output>${text}</output><button data-act="step" data-k="${key}" data-d="1" aria-label="${label} mehr">+</button></div></div>`;
+const stepper = (label, key, text) => `<div class="row"><span>${label}</span><div class="step"><button type="button" data-act="step" data-k="${key}" data-d="-1" aria-label="${label} weniger">−</button><output>${text}</output><button type="button" data-act="step" data-k="${key}" data-d="1" aria-label="${label} mehr">+</button></div></div>`;
 /* Wer sitzt mit an diesem PC: im Splitscreen und online */
 const seats = (n) => {
   const pads = input.pads().length;
-  return Array.from({ length: n }, (_, i) => `<button class="row" data-act="device" data-i="${i}"><span>Spieler ${i + 1}</span><em>${DEVICES[save.devices[i]]}${save.devices[i].startsWith("pad") && +save.devices[i][3] >= pads ? " · nicht verbunden" : ""}</em></button>`).join("");
+  return Array.from({ length: n }, (_, i) => `<button type="button" class="row" data-act="device" data-i="${i}"><span>Spieler ${i + 1}</span><em>${DEVICES[save.devices[i]]}${save.devices[i].startsWith("pad") && +save.devices[i][3] >= pads ? " · nicht verbunden" : ""}</em></button>`).join("");
 };
 const locked = (v) => (account.may(v) ? "" : account.profile ? "ab Stufe " + PERKS[v] : "mit Konto");
 const here = () => `<div class="rows">${stepper("Spieler an diesem PC", "here", save.here)}${save.here > 1 ? seats(save.here) : ""}</div>`;
@@ -268,7 +268,7 @@ const SCREENS = {
   online: () => head("Online", "通信") + `<form data-form="join">${account.profile ? `<p class="asname"><span class="face">${esc(save.name[0].toUpperCase())}</span><span>Du fährst als <b>${esc(save.name)}</b></span></p>` : `<label class="field"><span>Dein Name</span><input name="name" maxlength="14" autocomplete="nickname" value="${esc(save.name)}" placeholder="Fahrer"></label>`}
       ${here()}
       <button class="main" type="button" data-act="create">Lobby erstellen</button>
-      <label class="field"><span>Oder Code eingeben</span><input name="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"></label><p class="err" role="alert"></p></form>`,
+      <label class="field"><span>Oder Code eingeben</span><input name="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"></label><p class="err" role="alert"></p><button type="submit" hidden></button></form>`,
   lobby: () => {
     const r = net.room, host = r.hostId === net.id, d = r.settings, T = P.TRACKS[d.track];
     return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
@@ -468,8 +468,12 @@ function pickup(kept) {
 }
 function endRace() {
   openMap(false);
-  // Beendet der Host die Runde mitten im Umbau, geht die Arbeit nicht verloren
-  if (draft) save.looks[draft.car] = draft.look, (draft = null), (who = 0), store(), tell();
+  // Endet die Runde mitten im Umbau, gilt das wie Abbrechen: gespeichert wird nur mit dem Knopf
+  if (draft) {
+    if (draft.changed) toast("Der Umbau wurde nicht gespeichert.");
+    draft = null;
+    who = 0;
+  }
   if (race) account.keep();
   race?.dispose();
   race = null;
@@ -905,7 +909,6 @@ ui.addEventListener("input", (e) => {
 });
 ui.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (e.submitter?.dataset.act) return; // Knöpfe im Formular haben ihre eigene Aufgabe
   const c = e.target.code.value;
   if (c.length === 6) join(c);
   else $(".err").textContent = "Der Code hat sechs Zeichen.";

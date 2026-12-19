@@ -65,3 +65,9 @@ test("Werkstatt: nur wer ganz in der Zone steht, bekommt das Angebot", async () 
   // Einfahrt und Arbeitszone sind frei von parkenden Autos, egal bei welcher Zahl
   for (let seed = 0; seed < 60; seed++) for (const p of PK.pick(city, seed)) assert.ok(Math.abs(p.z - 198) > 6 || Math.abs(p.x - 210) > 22, p.slot);
 });
+
+test("Pier 7: die Driftfläche in der Mitte bleibt frei", () => {
+  const lot = city.lots.find((l) => l.id === "drift"), along = lot.shop?.tx === 0 ? 0 : 1, depth = along ? lot.d : lot.w;
+  for (let seed = 0; seed < 60; seed++)
+    for (const p of PK.pick(city, seed)) if (p.lot === "drift") assert.ok(Math.abs(along ? p.z - lot.z : p.x - lot.x) > depth - 16 - p.len / 2, p.slot);
+});
