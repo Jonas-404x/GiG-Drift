@@ -1,5 +1,6 @@
 /* Das GiG-Konto im Spiel: anmelden, registrieren, Profil mit Statistik, Garage in der Cloud.
    Es ist dasselbe Konto wie auf GiG Games (gleiches Firebase-Projekt); account-proxy.js reicht alles an dessen Server weiter. */
+import { mend } from "./mend.js";
 import { icon } from "./icons.js";
 import { Stats, levelOf, needFor, span, km } from "./stats.js";
 
@@ -148,10 +149,21 @@ export class DriftAccount {
       }
       this.stats.adoptGuest();
     }
+    // Was der Kontoserver nicht behalten hat, steht noch im Regal dieses Geräts
+    let fixed = {};
+    if (profile && data?.looks) {
+      try {
+        const m = mend(data.looks, JSON.parse(localStorage.getItem("gig-drift-regal:" + profile.uid) || "null"), window.GiGDriftTune.BASE);
+        data = { ...data, looks: m.looks };
+        fixed = m.fixed;
+      } catch { /* unlesbar: dann gilt die Cloud */ }
+    }
     this.last = null;
     this.onProfile(profile, data, first);
     this.last = profile ? this.snapshot() : null;
+    this.shelve();
     if (first) this.queue(this.last);
+    else if (cloud && Object.keys(fixed).length) this.queue({ looks: fixed });
     else if (this.pending) this.later(1);
     else if (profile && cloud) this.status("ok");
     else this.onstatus?.();
@@ -181,6 +193,13 @@ export class DriftAccount {
     this.remember();
     if (this.state !== "wait") this.later(s);
   }
+  /* Kopie der Garage auf diesem Gerät, getrennt nach Konto */
+  shelve() {
+    if (!this.profile || !this.last) return;
+    try {
+      localStorage.setItem("gig-drift-regal:" + this.profile.uid, JSON.stringify(this.last.looks));
+    } catch { /* privater Modus */ }
+  }
   /* Garage oder Bestwert geändert: nur die Unterschiede vormerken */
   changed() {
     if (!this.profile || !this.last) return;
@@ -188,6 +207,7 @@ export class DriftAccount {
     const looks = diff("looks"), best = diff("best");
     if (now.car === was.car && !Object.keys(looks).length && !Object.keys(best).length) return;
     this.last = now;
+    this.shelve();
     this.queue({ ...(now.car !== was.car && { car: now.car }), looks, best });
   }
   /* Statistik sichern: lokal sofort, beim Konto gebündelt */

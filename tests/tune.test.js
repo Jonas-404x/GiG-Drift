@@ -26,9 +26,9 @@ test("Tuning: Grenzen, unbekannte Teile, fremde Autos", () => {
   assert.equal(T.clean({ strobe: "grill,head,quatsch" }, "s15").strobe, "head,grill");
   assert.equal(T.clean({ strobe: "" }, "s15", { strobe: "bay" }).strobe, "");
   assert.deepEqual([T.clean({ glowZ: "" }, "rx7").glowZ, T.clean({ glowP: "x", glowS: 99 }, "rx7").glowP, T.clean({ glowS: 99 }, "rx7").glowS], [T.BASE.glowZ, "still", 3]);
-  // Teile gibt es vorerst nur für den S15, Felgen und Fahrwerk für alle
+  // Anbauteile, Schilder, Felgen und Fahrwerk gibt es für alle, den Blitzer im Motorraum nur am S15
   const r = T.clean({ wing: "wing_gt", strobe: "all", plate: "jp", wheel: "ae86", lift: -2 }, "rx7");
-  assert.deepEqual([r.wing, r.strobe, r.plate, r.wheel, r.lift], ["", "head", "orig", "ae86", -2]);
+  assert.deepEqual([r.wing, r.strobe, r.plate, r.wheel, r.lift], ["wing_gt", "head,grill", "jp", "ae86", -2]);
   // Leeres Aussehen (etwa aus GiG Games) ist der Serienzustand
   assert.deepEqual(T.clean({}, "s15"), T.BASE);
 });
@@ -63,7 +63,27 @@ test("Online kommen Tuning und Licht bei den anderen an", async (t) => {
 
 test("R34: Haube und Anbauteile, aber kein Blitzer im Motorraum", () => {
   const l = T.clean({ hood: "carbon", wing: "wing_gt", rear: "diffuser", coat: "pearl", strobe: "all" }, "r34");
-  assert.deepEqual([l.hood, l.wing, l.rear, l.coat, l.strobe], ["carbon", "wing_gt", "", "pearl", "head,grill"]);
+  assert.deepEqual([l.hood, l.wing, l.rear, l.coat, l.strobe], ["carbon", "wing_gt", "diffuser", "pearl", "head,grill"]);
   assert.equal(T.clean({ hood: "gold", coat: "gold" }, "r34").hood, "");
-  assert.equal(T.clean({ hood: "carbon" }, "m3").hood, "");
+  assert.equal(T.clean({ hood: "carbon" }, "ae86").hood, "");
+});
+
+test("Feintuning: nur bekannte Werte, Lader nur mit Lader, Serie bleibt leer", () => {
+  const l = T.clean({ steer: "wood", steerC: "#ABCDEF", tint: "neo", smoke: "#ff00ff", flame: "lila", bov: "flutter", horn: "train", lip: "rot", finish: "own", partC: "#123456", liv: "panda", wing: "none" }, "rx7");
+  assert.deepEqual([l.steer, l.steerC, l.tint, l.smoke, l.flame, l.bov, l.horn, l.lip, l.finish, l.partC, l.liv, l.wing], ["wood", "#abcdef", "neo", "#ff00ff", "", "flutter", "train", "", "own", "#123456", "panda", "none"]);
+  assert.equal(T.clean({ bov: "flutter" }, "m3").bov, "");
+  assert.equal(T.clean({ wing: "none" }, "s15").wing, "");
+  // Zurück auf Serie geht auch, wenn vorher etwas eingestellt war
+  assert.deepEqual([T.clean({ smoke: "", steer: "" }, "s15", { smoke: "#ff00ff", steer: "dish" }).smoke, T.clean({ steer: "" }, "s15", { steer: "dish" }).steer], ["", ""]);
+});
+
+test("Jedes wählbare Anbauteil gibt es im Modell des Autos", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  for (const car of T.CARS) {
+    const b = fs.readFileSync(path.join(__dirname, "../public/models", car + "_parts.glb")), j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)));
+    const have = new Set(j.scenes[0].nodes.map((i) => j.nodes[i].name));
+    for (const [k, [, opts]] of Object.entries(T.PARTS[car]))
+      if (!["banner", "hood", "trunk"].includes(k)) for (const [v] of opts) if (v && v !== "none") assert.ok(have.has(v), `${car}: ${v}`);
+    assert.ok(have.has("banner") && have.has("strobe_grill"), car);
+  }
 });

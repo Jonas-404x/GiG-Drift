@@ -318,7 +318,7 @@ export class Race {
     if (!e) {
       if (!me && (dist > 50 || this.sounds.size > S.humans.length + 2)) return;
       const model = this.cars.get(id).entry.look.car, { type, pitch } = MOTORS[model] || MOTORS.s15;
-      e = { cs: audio.createCarSound({ car: model, type, pitch: pitch * (me ? 1 : 0.96 + (s.slot % 5) * 0.02) }, { volume: 0 }), shift: s.shiftAt };
+      e = { cs: audio.createCarSound({ car: model, look: this.cars.get(id).entry.look, type, pitch: pitch * (me ? 1 : 0.96 + (s.slot % 5) * 0.02) }, { volume: 0 }), shift: s.shiftAt };
       this.sounds.set(id, e);
     }
     if (!me && dist > 90) {

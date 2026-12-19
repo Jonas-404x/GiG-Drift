@@ -42,6 +42,18 @@ const CHARACTER = {
 const LOOPS = { quietschen: [0.14, 7.74], burnout: [0.14, 2.19], blockiert: [0.14, 2.19] };
 const PIPES = ["auspuff-offen", "auspuff-voll", "auspuff-hart"];
 
+/** Umbauten, die man hört: freier Auspuff klingt offener und lauter, der Lader bläst je nach Ventil anders ab */
+function tuned(M, l) {
+  if (!l) return M;
+  const o = { ...M };
+  if (l.exhaust) {
+    const k = l.exhaust === "exhaust_cannon" ? 1 : 0.6;
+    Object.assign(o, { level: M.level * (1 + 0.16 * k), drive: M.drive * (1 + 0.14 * k), bass: M.bass + 2.5 * k, pops: M.pops * (1 + 0.25 * k) });
+  }
+  if (M.turbo && l.bov) Object.assign(o, { flutter: l.bov === "vent" ? 0 : Math.max(0.9, Math.min(1.1, M.flutter)), vent: l.bov === "flutter" ? 0 : 1 });
+  return o;
+}
+const HORN = { "": [415, 523], deep: [155, 196, 233], high: [620, 784], chord: [349, 440, 523], train: [233, 277, 349, 415] };
 /** Wellenform eines Arbeitsspiels: Harmonische n·f_Zyklus, betont bei Vielfachen der Zündfolge */
 const waveCache = new Map();
 function engineWave(c, ch, layer) {
@@ -248,6 +260,7 @@ export class CarSound {
     for (const g of [this.engMix, this.fxMix, this.tyMix]) g.connect(this.wall);
     this.wall.connect(this.out);
     this.M = sys.worklet && MOTORS[this.spec.car];
+    if (this.M) this.M = tuned(this.M, this.spec.look);
     if (this.M) {
       this.boost = new Boost();
       const M = this.M, biq = (type, f, gain = 0, Q = 0.7) => { const b = keep(c.createBiquadFilter()); b.type = type; b.frequency.value = f; b.gain.value = gain; b.Q.value = Q; return b; };
@@ -377,12 +390,15 @@ export class CarSound {
 
   /** Motor aus dem Worklet */
   power(st, dt, rpm, thr, load) {
-    const M = this.M, r = (rpm - M.idle) / (M.max - M.idle), bov = M.turbo ? this.boost.step(dt, rpm, thr, M) : 0;
+    const M = this.M, r = (rpm - M.idle) / (M.max - M.idle), bov = M.turbo ? this.boost.step(dt, rpm, thr, M, st.shift) : 0;
+    /* Schubknallen: nur wenn der Auspuff heiß ist, also nach längerem Vollgas bei hoher Drehzahl, und auch dann nicht jedes Mal.
+       Dazwischen blubbert nur der Motor selbst. */
     let pop = 0;
-    if (st.shift && r > 0.4) pop = 1 + Math.round(Math.random() * 2);
-    // Gas weg bei hoher Drehzahl: unverbrannter Sprit knallt im Auspuff, danach einzeln weiter
-    if (this.prevThrottle > 0.5 && thr < 0.2 && r > 0.35) pop += 2 + Math.round(r * 3 * Math.random());
-    if (thr < 0.08 && r > 0.3 && Math.random() < dt * 1.7 * r) pop += Math.random() < 0.3 ? 2 : 1;
+    this.heat = Math.max(0, Math.min(1, (this.heat || 0) + dt * (thr > 0.7 && r > 0.45 ? 0.5 : -0.22)));
+    const hot = this.heat * this.heat * Math.min(1, M.pops);
+    if (st.shift && r > 0.6 && Math.random() < 0.3 * hot) pop = 1;
+    if (this.prevThrottle > 0.5 && thr < 0.2 && r > 0.5 && Math.random() < 0.55 * hot) pop += 1 + Math.round(Math.random() * 2);
+    if (thr < 0.08 && r > 0.45 && Math.random() < dt * 0.45 * hot) pop += 1;
     // Beim Schalten reißt der Schub kurz ab
     this.gap = st.shift ? 0.09 : Math.max(0, (this.gap || 0) - dt);
     const k = this.gap > 0 ? 0.1 : 1;
@@ -515,9 +531,9 @@ export class CarSound {
       return;
     }
     const g = c.createGain(), f = c.createBiquadFilter();
-    f.type = 'bandpass'; f.frequency.value = 1500; f.Q.value = 0.55;
+    f.type = 'bandpass'; f.frequency.value = this.spec.look?.horn === 'deep' ? 700 : 1500; f.Q.value = 0.55;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.34, t + 0.02);
-    const o = [415, 523].map((hz) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(); return o; });
+    const o = (HORN[this.spec.look?.horn] || HORN[""]).map((hz) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(); return o; });
     f.connect(g).connect(this.fxMix);
     this.beep = { g, o };
   }

@@ -481,8 +481,94 @@ const ART = {
   },
 };
 
+/* Ecken einer Flamme, von vorn nach hinten züngelnd */
+function flame(g, fill, x, y, s, rnd, n = 6) {
+  g.fillStyle = fill;
+  g.beginPath();
+  g.moveTo(x, y - 0.45 * s);
+  g.lineTo(x, y + 0.45 * s);
+  for (let i = 0; i < n; i++) {
+    const a = y + (0.45 - (i / n) * 0.9) * s, b = y + (0.45 - ((i + 1) / n) * 0.9) * s, L = (0.75 + rnd() * 0.75) * s * (1.5 - Math.abs(i / (n - 1) - 0.5));
+    g.bezierCurveTo(x - L * 0.45, a + 0.05 * s, x - L * 0.6, a - 0.1 * s, x - L, (a + b) / 2 + 0.09 * s);
+    g.bezierCurveTo(x - L * 0.62, b, x - L * 0.3, b - 0.05 * s, x - 0.22 * s, b);
+  }
+  g.fill();
+}
+/* Tarnflecken: harte, eckige Felder in drei Tönen */
+function camo(g, rnd, colors, x0, y0, x1, y1, s) {
+  for (const c of colors)
+    for (let i = 0; i < ((x1 - x0) * (y1 - y0)) / (s * s * 1.1); i++) {
+      const x = x0 + rnd() * (x1 - x0), y = y0 + rnd() * (y1 - y0), n = 7, p = [];
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2, q = s * (0.35 + rnd() * 0.65);
+        p.push([x + Math.cos(a) * q * 1.5, y + Math.sin(a) * q * 0.7]);
+      }
+      poly(g, c, ...p);
+    }
+}
+Object.assign(ART, {
+  // Zweifarbig wie am Bergpass: unten dunkel, oben hell
+  panda: {
+    side(g, T, K) {
+      g.fillStyle = K.A;
+      g.fillRect(-2.4, 0, 4.8, 0.5);
+      g.fillStyle = K.B;
+      g.fillRect(-2.4, 0.515, 4.8, 0.012);
+      T(() => word(g, "峠スペシャル", 0, 0, 0.12, { font: `900 100px ${JP}`, fill: K.B }), K.d, 0.4);
+      if (K.n) T(() => word(g, K.n, 0, 0, 0.11, { fill: K.B, skew: 0.15 }), K.r - K.R - 0.22, 0.42);
+    },
+    top(g, K) {
+      g.fillStyle = K.A;
+      g.fillRect(0.75, -0.62, 1.3, 1.24);
+    },
+  },
+  // Zwei breite Streifen von vorn bis hinten
+  streifen: {
+    side(g, T, K) {
+      g.fillStyle = K.A;
+      g.fillRect(-2.4, 0.22, 4.8, 0.1);
+      g.fillStyle = K.B;
+      g.fillRect(-2.4, 0.2, 4.8, 0.012);
+      g.fillRect(-2.4, 0.33, 4.8, 0.012);
+      plateNo(g, T, K.n, K.d, 0.62, 0.2);
+    },
+    top(g, K) {
+      for (const y of [-0.21, 0.21]) {
+        g.fillStyle = K.A;
+        g.fillRect(-2.4, y - 0.13, 4.8, 0.26);
+        g.fillStyle = K.B;
+        g.fillRect(-2.4, y + (y > 0 ? 0.15 : -0.165), 4.8, 0.015);
+      }
+    },
+  },
+  flammen: {
+    side(g, T, K) {
+      flame(g, K.B, 2.45, 0.52, 1.5, dice(5), 7);
+      flame(g, K.A, 2.45, 0.5, 1.28, dice(5), 7);
+      plateNo(g, T, K.n, K.d - 0.35, 0.62, 0.17);
+    },
+    top(g, K) {
+      flame(g, K.B, 2.4, 0, 1.9, dice(8), 8);
+      flame(g, K.A, 2.4, 0, 1.66, dice(8), 8);
+    },
+  },
+  camo: {
+    side(g, T, K, right) {
+      g.fillStyle = K.A;
+      g.fillRect(-2.4, 0, 4.8, 1.5);
+      camo(g, dice(right ? 31 : 17), [K.B, "#15140f", K.A], -2.5, 0, 2.5, 1.5, 0.26);
+      plateNo(g, T, K.n, K.d, 0.62, 0.19);
+    },
+    top(g, K) {
+      g.fillStyle = K.A;
+      g.fillRect(-2.4, -0.9, 4.8, 1.8);
+      camo(g, dice(23), [K.B, "#15140f", K.A], -2.5, -1, 2.5, 1, 0.28);
+    },
+  },
+});
+
 /* Standardfarben je Design, wenn nichts eingestellt ist */
-export const LIV_COLORS = { sticker: ["#e8452a", "#ffffff"], kaze: ["#e8452a", "#15120f"], nippon: ["#e8452a", "#ffd9a0"], sakura: ["#e65c93", "#ff9dc0"], team: ["#1238a8", "#ffd21a"], nami: ["#1c5cc4", "#f2f6fb"], shuto: ["#ff5fb2", "#33d6ff"], bomb: ["#e8452a", "#ffffff"] };
+export const LIV_COLORS = { sticker: ["#e8452a", "#ffffff"], kaze: ["#e8452a", "#15120f"], nippon: ["#e8452a", "#ffd9a0"], sakura: ["#e65c93", "#ff9dc0"], team: ["#1238a8", "#ffd21a"], nami: ["#1c5cc4", "#f2f6fb"], shuto: ["#ff5fb2", "#33d6ff"], bomb: ["#e8452a", "#ffffff"], panda: ["#141416", "#e8e4da"], streifen: ["#f2f2ee", "#e8452a"], flammen: ["#ff7a18", "#ffd21a"], camo: ["#5d6340", "#8f8a62"] };
 
 export const colorsOf = (l) => {
   const D = LIV_COLORS[l.liv] || LIV_COLORS.kaze;

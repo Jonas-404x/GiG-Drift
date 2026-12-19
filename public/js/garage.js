@@ -62,6 +62,12 @@ const SHOTS = {
   exhaust: { yaw: 2.72, pitch: 0.08, dist: 3, x: 0.25, y: 0.3, z: -2.1 },
   tow: { yaw: 0.42, pitch: 0.12, dist: 3.4, x: 0.1, y: 0.4, z: 2 },
   banner: { yaw: 0.28, pitch: 0.22, dist: 4.4, x: 0, y: 1, z: 0.6 },
+  flare: { yaw: 1.05, pitch: 0.12, dist: 5, x: 0.4, y: 0.45, z: 0.5 },
+  roof: { yaw: 0.75, pitch: 0.34, dist: 5.4, x: 0, y: 1.1, z: -0.1 },
+  louver: { yaw: 2.6, pitch: 0.5, dist: 4.6, x: 0, y: 1, z: -1.2 },
+  hood: { yaw: 0.45, pitch: 0.42, dist: 5, x: 0, y: 0.7, z: 1.2 },
+  trunk: { yaw: 2.65, pitch: 0.4, dist: 4.8, x: 0, y: 0.8, z: -1.6 },
+  effect: { yaw: 2.5, pitch: 0.12, dist: 7, x: 0, y: 0.6, z: -0.6 },
   light: { yaw: 0.5, pitch: 0.1, dist: 6, x: 0, y: 0.5, z: 0.8 },
   plate: { yaw: 2.98, pitch: 0.1, dist: 2.7, x: 0, y: 0.45, z: -2.1 },
 };
@@ -289,7 +295,7 @@ export class Garage {
     if (!g.children.length) return;
     this.lens.aspect = W / H;
     this.lens.updateProjectionMatrix();
-    const back = /^(wing|diffuser|exhaust)/.test(t.id);
+    const back = /^(wing|diffuser|exhaust|louver)/.test(t.id);
     const dir = (whole ? new THREE.Vector3(1, 0.3, 0.86) : t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1)).normalize();
     this.frameBox(box || new THREE.Box3().setFromObject(g), dir, whole ? 1.08 : 0.9);
     this.studio.add(g);

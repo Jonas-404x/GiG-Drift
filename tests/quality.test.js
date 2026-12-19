@@ -14,14 +14,14 @@ test("Ab Mittel laden lokale Fahrer auch im Splitscreen die vollständigen Fahrz
     body.name="body";scene.add(body);
     return {scene};
   });
-  t.mock.method(global,"fetch",async()=>({json:async()=>({})}));
+  t.mock.method(global,"fetch",async()=>({ok:true,json:async()=>({})}));
   const {Race}=await import("../public/js/race.js");
   const session={humans:["a","b","c","d"]},gfx={q:1};
   const race=new Race({session,gfx});
   for(const car of Object.keys(window.GiGDriftPhysics.CARS)){
     const look={...window.GiGDriftTune.BASE,car};
     for(const id of session.humans) assert.equal((await race.model({id,look})).low,false);
-    assert.ok(calls.includes("models/"+car+".glb"));
+    assert.ok(calls.some(u=>u.startsWith("models/"+car+".glb")));
     assert.equal((await race.model({id:"bot:1",look})).low,true);
     gfx.q=0;
     assert.equal((await race.model({id:"a",look})).low,true);

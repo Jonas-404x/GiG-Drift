@@ -11,6 +11,9 @@ import { Dice } from "./dice.js";
 import { Dash, DASH } from "./dash.js";
 import { cheapen } from "./cheap.js";
 import { livery, dropLivery, wrapPaint } from "./livery.js";
+import { steerWheel } from "./steer.js";
+import { sidewall } from "./decals.js";
+import { splitStock } from "./stock.js";
 const TUNE = window.GiGDriftTune, { LIGHT } = TUNE, { clamp, degToRad } = THREE.MathUtils;
 
 export const PAINTS = [
@@ -47,16 +50,18 @@ function lampMaterial(src, uni, { white, gain = 1, head, beam = 1 }, shift, kind
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni, { uWhite: { value: white }, uGain: { value: gain }, uShift: { value: shift }, uFront: { value: new THREE.Vector2(...[[1, 1], [1, 0], [0.12, 1]][kind]) }, uBeam: { value: head ? head[src.name.replace(/\.\d+$/, "")] ?? 1 : kind === 1 ? beam : 1 } });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uShift; varying vec2 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=vec2(position.x,position.z+uShift);");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec2 uFront; uniform float uBeam,uTail,uHead,uWhite,uGain,uRev; uniform vec2 uTurn; uniform vec3 uFlashL,uFlashR; varying vec2 vAt;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec2 uFront; uniform vec3 uHeadC; uniform float uBeam,uTail,uHead,uWhite,uGain,uRev,uSmoke; uniform vec2 uTurn; uniform vec3 uFlashL,uFlashR; varying vec2 vAt;")
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         { vec3 c=diffuseColor.rgb; float l=max(c.r,max(c.g,c.b)), red=max(0.,c.r-max(c.g,c.b)), back=smoothstep(-1.35,-1.6,vAt.y), front=smoothstep(1.35,1.6,vAt.y), s=abs(vAt.x);
           float turn=(vAt.x>0.?uTurn.x:uTurn.y)*smoothstep(.44,.6,s), lit=red+l*uWhite;
           totalEmissiveRadiance+=vec3(1.,.045,.02)*uTail*uGain*lit*back*(1.-.8*turn)
             +vec3(.95,.97,1.)*uRev*l*back*smoothstep(.62,.5,s)*.8
             +vec3(1.,.3,.015)*turn*(6.*l+8.*lit)*(back+front*uFront.y)
-            +vec3(.86,.93,1.)*uHead*uBeam*l*l*front*uFront.x+(vAt.x>0.?uFlashL:uFlashR)*l*front*uFront.x; }`);
+            +uHeadC*uHead*uBeam*l*l*front*uFront.x+(vAt.x>0.?uFlashL:uFlashR)*l*front*uFront.x;
+          // Getönte Rückleuchten: dunkles Glas, das Licht kommt etwas schwächer durch
+          totalEmissiveRadiance*=1.-back*uSmoke*.35; diffuseColor.rgb*=1.-back*uSmoke; }`);
   };
-  m.customProgramCacheKey = () => "lamp4";
+  m.customProgramCacheKey = () => "lamp5";
   return m;
 }
 
@@ -227,7 +232,9 @@ const loadWheel = (id, low, base) => piece("w" + id + low, `${base}wheels/${id}$
   const parts = Object.values(prepare(g, { pivots: {} }, "", false).parts)[0], t = parts.find((p) => p[0] === "tyre")[1];
   t.computeBoundingBox();
   const b = t.boundingBox;
-  return { parts, r: (b.max.y - b.min.y) / 2, w: b.max.x - b.min.x };
+  const r = (b.max.y - b.min.y) / 2;
+  wheelAt(parts, r);
+  return { parts, r, w: b.max.x - b.min.x };
 });
 const loadParts = (id, base) => piece("p" + id, `${base}${id}_parts.glb`, (g) => Object.fromEntries(g.scene.children.map((o) => {
   const l = [];
@@ -260,14 +267,18 @@ function prepare(gltf, info, id, low) {
     // Die leichte Fassung öffnet nie: Klappen wandern an ihren Platz in der Karosserie
     const flap = low && SWING[root.name], bins = { solid: [], metal: [] }, parts = [];
     root.updateMatrixWorld(true);
+    // Deckel in Carbon: Haube und Heckklappe bekommen einen eigenen Namen
+    const lid = { hood: "bonnet", trunk: "boot" }[root.name];
     const inv = root.matrixWorld.clone().invert();
     root.traverse((m) => {
       if (!m.isMesh) return;
       if (!low) for (const tex of [m.material.map, m.material.normalMap, m.material.emissiveMap])
         if (tex) tex.anisotropy = 4;
-      const mat = m.material, name = mat.name.replace(/\.\d+$/, ""), g = m.geometry;
+      const mat = m.material, g = m.geometry;
+      let name = mat.name.replace(/\.\d+$/, "");
+      if (lid && name === "paint") name = lid;
       if (m !== root) g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-      if (name === "bonnet") {
+      if (name === "bonnet" || name === "boot") {
         // Haube gibt es in Wagenfarbe und Carbon: Muster gleichmäßig von oben auflegen
         const p = g.attributes.position, uv = new Float32Array(p.count * 2);
         for (let i = 0; i < p.count; i++) uv.set([p.getX(i), p.getY(i) * 0.7 - p.getZ(i)], i * 2);
@@ -295,12 +306,17 @@ function prepare(gltf, info, id, low) {
     for (const k in bins) if (bins[k].length) parts.push([k, merge(bins[k])]);
     if (!flap && root.name !== "body" && info.pivots[root.name])
       for (const [name, g] of parts)
-        if (name === "paint" || name === "bonnet") {
+        if (name === "paint" || name === "bonnet" || name === "boot") {
           // Lage am geschlossenen Auto: Designs laufen so über Türen und Hauben durch
           const n = g.attributes.position.count, at = new Float32Array(n * 3);
           for (let i = 0; i < n; i++) at.set(info.pivots[root.name], i * 3);
           g.setAttribute("aOff", new THREE.BufferAttribute(at, 3));
         }
+    // Serienflügel und Endrohre als eigene Teile, damit sie einem anderen Teil Platz machen können
+    for (const [n, taken] of splitStock(id, root.name, parts, info.pivots?.[root.name])) {
+      if (flap) for (const p of taken) p[1].translate(...info.pivots[root.name]);
+      (out.stock ??= {})[n] = { at: flap ? "body" : root.name, parts: taken };
+    }
     if (flap) {
       for (const p of parts) p[1].translate(...info.pivots[root.name]);
       extra.push(...parts);
@@ -352,10 +368,12 @@ const smooth = (t) => t * t * (3 - 2 * t);
 const SWING = { door_l: ["y", -1.12], door_r: ["y", 1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
 // Scherentüren schwenken vorn nach oben
 const SCISSOR = { door_l: ["x", 0.98], door_r: ["x", 0.98] };
+// Bei diesen Autos gehört die Heckscheibe zur Klappe
+const HATCH = ["sx180", "ae86", "rx7"];
 const swingOf = (id, n) => (id === "lp770" && SCISSOR[n]) || SWING[n];
 
 // Lage des hinteren Kennzeichens: Höhe, Länge, Neigung nach oben
-const PLATE = { s15: [0.352, -2.186, 0.51], ae86: [0.647, -1.995, 0.16] };
+const PLATE = { s15: [0.352, -2.186, 0.51], ae86: [0.647, -1.995, 0.16], sx180: [0.36, -2.27, -0.4], rx7: [0.45, -2.11, -0.1], r34: [0.5, -2.215, 0], m3: [0.74, -2.15, 0.2], lp770: [0.5, -2.405, 0] };
 const strobeC = new THREE.Color();
 /* Radlauf aus dem Blech messen: je Winkel Abstand der Kante zur Radmitte und wie weit außen sie steht.
    Damit lässt sich Gummi, das bei tiefem Auto und vollem Einschlag durchs Blech stieße, sauber abschneiden. */
@@ -381,18 +399,44 @@ function archOf(model, drop) {
     return [k, { R, X: L.map((x) => x || 9) }];
   })));
 }
-function tyreMaterial(src, arch, W, drop, inv) {
+function tyreMaterial(src, arch, W, drop, inv, wall) {
   const m = src.clone();
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uInv: inv, uR: { value: arch.R }, uX: { value: arch.X }, uC: { value: new THREE.Vector2(W.z, W.y - drop) } });
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform mat4 uInv; varying vec3 vB;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvB=(uInv*modelMatrix*vec4(position,1.)).xyz;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uR[${BINS}],uX[${BINS}]; uniform vec2 uC; varying vec3 vB;`)
+    Object.assign(s.uniforms, wall, { uInv: inv, uR: { value: arch.R }, uX: { value: arch.X }, uC: { value: new THREE.Vector2(W.z, W.y - drop) } });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aW; uniform mat4 uInv; varying vec3 vB,vW;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvW=aW; vB=(uInv*modelMatrix*vec4(position,1.)).xyz;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uR[${BINS}],uX[${BINS}]; uniform vec2 uC; varying vec3 vB,vW; uniform float uWall; uniform vec3 uWallC; uniform sampler2D uWallT;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        if(uWall>.5){ float r=length(vW.yz); if(vW.x>0.){
+          // Flanke außen: Ring oder umlaufende Schrift, aw = Lage im Rad, auf Reifenradius 1 gebracht
+          float a=atan(vW.y,vW.z)/6.2831853, m=0.;
+          if(uWall<1.5) m=textureGrad(uWallT,vec2(fract(-a*2.),(r-.76)/.15),vec2(fwidth(r)*.4,0.),vec2(0.,fwidth(r)/.15)).a*step(.76,r)*step(r,.91);
+          else m=smoothstep(.80,.805,r)*smoothstep(uWall>2.5?.83:.89,uWall>2.5?.825:.885,r);
+          diffuseColor.rgb=mix(diffuseColor.rgb,uWallC,m); } }`)
       .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
         { vec2 q=vB.zy-uC; if(q.y>0.){ float a=atan(q.y,q.x)/3.14159265*${BINS - 1}.; int i=int(clamp(floor(a),0.,${BINS - 2}.)); float f=a-float(i);
           float o=length(q)-mix(uR[i],uR[i+1],f); if(o>-.004&&abs(vB.x)>mix(uX[i],uX[i+1],f)-.03-o*1.8) discard; } }`);
   };
-  m.customProgramCacheKey = () => "tyre1";
+  m.customProgramCacheKey = () => "tyre2";
   return m;
+}
+/* Zweifarbige Felge: der Rand außen bekommt eine eigene Farbe */
+function lipRim(m, U) {
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, U);
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aW; varying vec3 vW;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvW=aW;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uLip; uniform float uLipOn; varying vec3 vW;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,uLip,uLipOn*smoothstep(.595,.605,length(vW.yz)));");
+  };
+  m.customProgramCacheKey = () => "rim1";
+}
+/* Lage jedes Punkts im Rad, auf Reifenradius 1 gebracht: so passen Schrift und Rand auf jede Größe */
+function wheelAt(parts, r) {
+  for (const [name, g] of parts) {
+    if (g.attributes.aW || !["tyre", "rim"].includes(name)) continue;
+    const p = g.attributes.position, a = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) a.set([p.getX(i) / r, p.getY(i) / r, p.getZ(i) / r], i * 3);
+    g.setAttribute("aW", new THREE.BufferAttribute(a, 3));
+  }
 }
 let extra;
 function extraMats() {
@@ -417,6 +461,12 @@ function shapesShadow(m) {
   m.geometry.boundingSphere ?? m.geometry.computeBoundingSphere();
   return m.geometry.boundingSphere.radius > 0.28 && !HIDDEN.test(m.userData.role || m.material.name);
 }
+/* Scheibentönungen und Farben des Scheinwerferlichts */
+const GLASS = {
+  light: { c: 0x07090b, o: { opacity: 0.62 } }, dark: { c: 0x040506, o: { opacity: 0.82 } }, limo: { c: 0x020203, o: { opacity: 0.965 } },
+  blue: { c: 0x0a2c6a, o: { opacity: 0.66 } }, gold: { c: 0xa8742a, o: { opacity: 0.84, metalness: 0.9, roughness: 0.08 } }, neo: { c: 0x5a2a9a, o: { opacity: 0.8, metalness: 0.85, roughness: 0.05 } },
+};
+const BEAMS = { "": [0.86, 0.93, 1], warm: [1, 0.8, 0.55], yellow: [1, 0.72, 0.12], ice: [0.5, 0.78, 1.1], violet: [0.72, 0.4, 1.1], green: [0.35, 1, 0.4] };
 export class Car {
   /* own = Auto eines Fahrers vor diesem Bildschirm: nur dort laufen Instrumente und Würfel */
   constructor(model, look, q = 2, base = "models/", reflection = null, own = true, potato = false) {
@@ -445,8 +495,8 @@ export class Car {
       this.mats.paint.clearcoatRoughness = .055;
       this.mats.glass.envMapIntensity = .78;
     }
-    this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uFlashR: { value: new THREE.Color(0) } };
-    this.mats.bonnet = this.mats.paint;
+    this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uHeadC: { value: new THREE.Color(0.86, 0.93, 1) }, uSmoke: { value: 0 }, uFlashR: { value: new THREE.Color(0) } };
+    this.mats.bonnet = this.mats.boot = this.mats.paint;
     const lampOf = (m, g) => {
       const L = g.userData.lamp;
       if (!L) return m;
@@ -475,6 +525,9 @@ export class Car {
       this.body.add(g);
       this.flaps[n] = { g, now: 0, want: 0 };
     }
+    // Serienteile, die sich abbauen lassen
+    this.stock = {};
+    this.addStock(model, add);
     // Klappscheinwerfer: Deckel und Lampe an einem Gelenk, die Lampe verschwindet ganz, wenn zu
     this.pops = [];
     for (const n of ["pop_l", "pop_r"]) {
@@ -490,7 +543,8 @@ export class Car {
       const g = (this.wheel = new THREE.Group());
       g.position.set(...I.pivots.steer);
       this.wheelAxis = new THREE.Vector3(...I.steer);
-      add(g, M.steer);
+      add((this.ownSteer = new THREE.Group()), M.steer);
+      g.add(this.ownSteer);
       this.body.add(g);
     }
     for (const n of ["plate", "exhaust"]) {
@@ -507,7 +561,11 @@ export class Car {
     this.body.position.y = this.drop;
     this.inv = { value: new THREE.Matrix4() };
     const arch = archOf(model, this.drop);
-    for (const k of ["f", "r"]) this.mats["tyre_" + k] = tyreMaterial(C.tyre, arch[k], I.wheels[k], this.drop, this.inv);
+    this.side = { uWall: { value: 0 }, uWallC: { value: new THREE.Color(1, 1, 1) }, uWallT: { value: blank() } };
+    for (const k of ["f", "r"]) this.mats["tyre_" + k] = tyreMaterial(C.tyre, arch[k], I.wheels[k], this.drop, this.inv, this.side);
+    this.lip = { uLip: { value: new THREE.Color() }, uLipOn: { value: 0 } };
+    lipRim(this.mats.rim, this.lip);
+    this.mats.caliper = C.caliper.clone();
     /* Aufbau je Rad: hub lenkt, tilt gibt den Sturz, spin dreht um die exakte Achse */
     this.wheels = ["f", "r"].flatMap((k) => [1, -1].map((side) => {
       const W = I.wheels[k], hub = new THREE.Group(), tilt = new THREE.Group(), spin = new THREE.Group(), wheel = new THREE.Group(), brake = new THREE.Group();
@@ -518,6 +576,7 @@ export class Car {
       brake.scale.x = side;
       const stop = M["brake_" + k] || M.brake_r;
       add(brake, stop);
+      wheelAt(M["wheel_" + k] || M.wheel_r, W.r);
       spin.add(wheel);
       tilt.add(spin);
       hub.add(tilt, brake);
@@ -560,6 +619,14 @@ export class Car {
     this.setLook(look);
     this.lamps(0, 0, 1);
   }
+  addStock(model, add) {
+    for (const [n, { at, parts }] of Object.entries(model.stock || {})) {
+      const g = new THREE.Group();
+      add(g, parts);
+      (this.flaps[at]?.g || this.body).add(g);
+      (this.stock[n] ??= []).push(g);
+    }
+  }
   addPop(p, parts, add) {
     const lid = (n) => n === "paint" || n === "bonnet";
     add(p.g, parts.filter((e) => lid(e[0])));
@@ -592,6 +659,7 @@ export class Car {
     };
     const M = model.parts;
     for (const p of this.pops) if (M[p.n]) this.addPop(p, M[p.n], put);
+    this.addStock(model, put);
     for (const n in M) if (!/^(wheel_|brake_|steer|pop_)/.test(n)) {
       const g = new THREE.Group();
       put(g, M[n]);
@@ -619,7 +687,45 @@ export class Car {
     this.coat(l.coat);
     this.mats.rim.color.set(l.rim);
     this.dress(l);
+    this.trim(l);
     this.tune();
+  }
+  /* Farben und Oberflächen, für die nichts geladen werden muss */
+  trim(l) {
+    const R = this.mats.rim, C = common();
+    Object.assign(R, l.rimF === "matt" ? { roughness: 0.62, metalness: 0.35 } : l.rimF === "chrome" ? { roughness: 0.04, metalness: 1 } : { roughness: 0.16, metalness: 0.95 });
+    this.lip.uLipOn.value = +!!l.lip;
+    if (l.lip) this.lip.uLip.value.set(l.lip);
+    if (l.calC) this.mats.caliper.color.set(l.calC);
+    else this.mats.caliper.color.copy(C.caliper.color);
+    const W = this.side, text = ["white", "yellow", "red"].includes(l.letter);
+    W.uWall.value = !l.letter ? 0 : text ? 1 : l.letter === "ring" ? 2 : 3;
+    W.uWallC.value.set({ yellow: "#e8b90c", red: "#d01c14", redline: "#d01c14" }[l.letter] || "#e6e4dc");
+    if (text) W.uWallT.value = sidewall();
+    // Scheiben: eigenes Glas nur, wenn getönt
+    const G = C.glass, T = GLASS[l.tint];
+    if (T || this.mats.glass) {
+      const g = (this.mats.glass ??= G.clone());
+      Object.assign(g, { opacity: G.opacity, roughness: G.roughness, metalness: G.metalness }, T?.o);
+      g.color.copy(G.color);
+      if (T) g.color.set(T.c);
+      if (T) this.body.traverse((m) => m.userData.role === "glass" && !m.userData.lod && (m.material = g));
+    }
+    this.lampU.uHeadC.value.setRGB(...(BEAMS[l.lightC] || BEAMS[""]));
+    this.lampU.uSmoke.value = { smoke: 0.62, black: 0.9 }[l.tail] || 0;
+    const tone = this.lampU.uHeadC.value;
+    this.beam.material.color.setRGB(tone.r / 0.86, tone.g / 0.93, tone.b);
+    this.spots?.forEach((s) => s.color.setRGB(...(BEAMS[l.lightC] || BEAMS[""])));
+    // Lenkrad
+    const key = l.steer && l.steer + l.steerC;
+    if (this.wheel && (this.built.steer || "") !== key) {
+      this.newSteer?.removeFromParent();
+      this.newSteer?.traverse((o) => (o.geometry?.dispose(), o.material?.dispose()));
+      this.newSteer = null;
+      this.ownSteer.visible = !l.steer;
+      if (l.steer) this.wheel.add((this.newSteer = steerWheel(l.steer, l.steerC, this.wheelAxis)));
+      this.built.steer = key;
+    }
   }
   /* Design auflegen. Das eigene Auto scharf, fremde mit einem Viertel der Bildpunkte */
   dress(l) {
@@ -671,7 +777,7 @@ export class Car {
     B.wheel = wheel;
     this.body.position.y = this.drop + l.lift / 100;
     if (TUNE.PARTS[l.car] && P) this.fitParts(l, P, B);
-    if (this.plate) this.fitPlate(l, B);
+    this.fitPlate(l, B);
     // Licht unter dem Auto
     if (l.glow && !this.neon) {
       const size = new THREE.Vector2(this.model.info.wheels.r.x + 0.02, this.model.info.length / 2 - 0.16);
@@ -697,8 +803,8 @@ export class Car {
     });
   }
   fitParts(l, P, B) {
-    const list = [...["front", "canards", "side", "wing", "rear", "exhaust", "tow"].map((k) => l[k]), l.banner && "banner", hasStrobe(l, "bay") && "strobe_bay", hasStrobe(l, "grill") && "strobe_grill"].filter(Boolean);
-    const key = list.join() + l.finish, text = l.banner + l.bannerC;
+    const list = [...["front", "canards", "flare", "side", "roof", "louver", "wing", "rear", "exhaust", "tow"].map((k) => (l[k] === "none" ? "" : l[k])), l.banner && "banner", hasStrobe(l, "bay") && "strobe_bay", hasStrobe(l, "grill") && "strobe_grill"].filter(Boolean);
+    const key = list.join() + l.finish + (l.finish === "own" ? l.partC : ""), text = l.banner + l.bannerC;
     if (l.banner && B.banner !== text) {
       const m = (this.mats.banner ??= new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.4, side: THREE.DoubleSide }));
       m.map?.dispose();
@@ -708,20 +814,31 @@ export class Car {
     }
     if (B.parts !== key) {
       this.extras?.removeFromParent();
+      this.lidded?.removeFromParent();
       this.body.add((this.extras = new THREE.Group()));
-      for (const n of list) this.extras.add(this.part(n, P));
+      // Was auf der Heckklappe sitzt, schwingt mit ihr auf
+      const lid = this.flaps.trunk;
+      if (lid) {
+        lid.g.add((this.lidded = new THREE.Group()));
+        this.lidded.position.copy(lid.g.position).negate();
+      }
+      for (const n of list) (lid && (n.startsWith("wing") || (n === "louver" && HATCH.includes(this.model.id))) ? this.lidded : this.extras).add(this.part(n, P));
       B.parts = key;
     }
     if (this.exhaust) this.exhaust.visible = !l.exhaust;
-    const lid = l.hood === "carbon" ? extraMats().carbon : this.mats.paint;
-    this.body.traverse((m) => m.userData.role === "bonnet" && (m.material = lid));
+    for (const n in this.stock) for (const g of this.stock[n]) g.visible = !l[n];
+    for (const [role, v] of [["bonnet", l.hood], ["boot", l.trunk]]) {
+      const lid = v === "carbon" ? extraMats().carbon : this.mats.paint;
+      this.body.traverse((m) => m.userData.role === role && !m.userData.lod && (m.material = lid));
+    }
   }
   /* Ein Anbauteil als eigene Gruppe, in der gewählten Oberfläche */
   part(n, P) {
     const g = new THREE.Group(), D = extraMats(), f = this.look.finish;
+    if (f === "own") (this.mats.own ??= new THREE.MeshPhysicalMaterial({ roughness: 0.32, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, side: THREE.DoubleSide })).color.set(this.look.partC);
     g.name = n;
     for (const [role, geo] of P[n] || []) {
-      const m = new THREE.Mesh(geo, role === "part" ? (f === "paint" ? this.mats.paint : D[f]) : (n === "strobe_bay" && this.mats["bay_" + role]) || this.mats[role] || D[role]);
+      const m = new THREE.Mesh(geo, role === "part" ? (f === "paint" ? this.mats.paint : this.mats[f === "own" ? "own" : ""] || D[f]) : (n === "strobe_bay" && this.mats["bay_" + role]) || this.mats[role] || D[role]);
       m.castShadow = role !== "banner";
       m.receiveShadow = true;
       if (role === "banner") m.renderOrder = 4;
@@ -737,7 +854,7 @@ export class Car {
     this.sign?.geometry.dispose();
     this.sign = null;
     this.mats.sign?.map.dispose();
-    this.plate.visible = !key;
+    if (this.plate) this.plate.visible = !key;
     if (!key) return;
     const [y, z, tilt] = PLATE[this.model.id], eu = l.plate === "eu", gap = eu ? 0.034 : 0.008, m = (this.mats.sign ??= new THREE.MeshStandardMaterial({ roughness: 0.45 }));
     m.map = plateTex(l);
@@ -770,7 +887,7 @@ export class Car {
     const eye = hasStrobe(this.look, "head"), c = strobeC.set(this.look.strobeC);
     [U.uFlashL.value, U.uFlashR.value].forEach((v, i) => v.copy(c).multiplyScalar(eye ? f[i] * 14 : 0));
     this.bulbs.forEach(([main, side], i) => {
-      main?.setRGB(0.25 + 5 * k, 0.25 + 5.4 * k, 0.27 + 6 * k);
+      main?.setRGB(0.25 + 5.8 * k * U.uHeadC.value.r, 0.25 + 5.8 * k * U.uHeadC.value.g, 0.27 + 6 * k * U.uHeadC.value.b);
       if (main && eye && f[i]) main.copy(c).multiplyScalar(13 * f[i]).addScalar(0.3);
       const t = i ? turn.y : turn.x;
       side.setRGB(0.3 + 9 * t, 0.16 + 2.6 * t, 0.03);
@@ -783,7 +900,7 @@ export class Car {
     const [x, y, z] = LAMPS[this.model.id].eye;
     this.full = full;
     this.spots = [1, -1].map((side) => {
-      const l = new THREE.SpotLight(0xe6eeff, 0, 80, 0.46, 0.85, HEADLIGHT);
+      const l = new THREE.SpotLight(new THREE.Color(...(BEAMS[this.look.lightC] || BEAMS[""])), 0, 80, 0.46, 0.85, HEADLIGHT);
       l.position.set(x * side, y, z);
       l.target.position.set(x * side * 1.9, y - 1.1, z + 16);
       this.body.add(l, l.target);

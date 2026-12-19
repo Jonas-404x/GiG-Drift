@@ -90,6 +90,17 @@ export const bannerTex = (text, color) => {
   t.anisotropy = 8;
   return t;
 };
+/* Schrift auf der Reifenflanke, läuft zweimal um das Rad. Gezeichnet wird nur die Deckung, die Farbe kommt vom Werkstoff */
+export const sidewall = once(() => canvasTex(2048, 128, (g, w, h) => {
+  g.fillStyle = "#fff";
+  g.textBaseline = "middle";
+  g.textAlign = "center";
+  g.font = `900 108px "Arial Black",Impact,"IBM Plex Sans",sans-serif`;
+  if ("letterSpacing" in g) g.letterSpacing = "16px";
+  g.fillText("GIG-DRIFT", w * 0.29, h * 0.54, w * 0.46);
+  g.font = `900 92px "Yu Gothic UI","Yu Gothic","Hiragino Sans","Noto Sans JP",Meiryo,sans-serif`;
+  g.fillText("夜走り", w * 0.79, h * 0.54, w * 0.3);
+}, { srgb: false }));
 export const carbonTex = once(() => {
   // Köper: jeder Faden läuft über zwei und unter zwei
   const t = canvasTex(64, 64, (g) => {

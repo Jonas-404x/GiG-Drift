@@ -317,7 +317,7 @@ function show(name) {
   if (bench.on && !["garage", "pick"].includes(name)) bench.stop(), tune();
   garage.shot = ["garage", "home", "pick"].includes(name) ? name : name === "lobby" ? "pick" : "race";
   // Nur beim Öffnen und beim Reiterwechsel, sonst spränge die Kamera nach jeder Auswahl vom Teil weg
-  if (name === "garage" && fresh) garage.aim(PART_SHOT[part[tab]] || (tab === "teile" && part.teile) || SHOT[tab] || "");
+  if (name === "garage" && fresh) garage.aim(PART_SHOT[part[tab]] || (tab === "teile" && part.teile) || SHOT[tab] || ""), garage.sit(tab === "innen" && !!EYES[carNow()]);
   garage.li = (name === "garage" && tab === "licht") || ["pick", "lobby"].includes(name) ? (garage.li & ~LIGHT.strobe) | (lookOf(carNow()).strobe ? LIGHT.strobe : 0) : garage.li & ~LIGHT.strobe;
   tools();
   thumbs();
@@ -684,10 +684,29 @@ const ACT = {
       // Beim allerersten Klick lädt der Klang noch einen Moment
       for (let i = 0; i < 30 && !audio.ready; i++) await new Promise((ok) => setTimeout(ok, 100));
       if (race || bench.on || !["garage", "pick"].includes(screen)) return;
-      if (!bench.start(carNow())) toast("Der Ton konnte nicht gestartet werden.");
+      if (!bench.start(carNow(), lookOf(carNow()))) toast("Der Ton konnte nicht gestartet werden.");
     }
     tune();
     tools();
+  },
+  /* Hupe und Lader kurz vorführen */
+  hear: async (b) => {
+    for (let i = 0; i < 30 && !audio.ready; i++) await new Promise((ok) => setTimeout(ok, 100));
+    if (race || screen !== "garage") return;
+    const car = carNow(), l = lookOf(car);
+    if (b.dataset.v === "horn") {
+      const cs = audio.createCarSound({ car, look: l }, { volume: 0.8 });
+      if (!cs) return;
+      cs.horn(true);
+      setTimeout(() => cs.horn(false), 650);
+      return void setTimeout(() => cs.dispose(), 1100);
+    }
+    if (!bench.start(car, l)) return;
+    bench.blip();
+    tune();
+    tools();
+    clearTimeout(ACT.hear.t);
+    ACT.hear.t = setTimeout(() => bench.shown && (bench.stop(), tune(), tools()), 3600);
   },
   // Einstellungen
   settab: (b) => ((setTab = b.dataset.v), (waiting = null), show(screen)),

@@ -3,7 +3,7 @@
    dazu kommt das Rauschen des strömenden Gases. Ausgang 0 ist dieser rohe Auspuff: engine-audio.js schickt ihn
    durch die aufgenommene Antwort eines echten Auspuffs (Faltung), erst das macht daraus ein Auto.
    Ausgang 1 ist alles, was nicht durch den Auspuff geht: Ansaugung, Ventiltrieb, Lader, Abblasen, Getriebe. */
-const TAU = Math.PI * 2;
+const TAU = Math.PI * 2, FLUTTER = 3.2;
 
 class Delay {
   constructor(n) {
@@ -56,7 +56,7 @@ class Motor extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       const d = e.data;
       if (Number.isFinite(d.bov) && d.bov > 0) this.blow(Math.min(1, d.bov));
-      if (Number.isFinite(d.pop) && d.pop > 0) this.bangs = Math.min(9, this.bangs + d.pop);
+      if (Number.isFinite(d.pop) && d.pop > 0) this.bangs = Math.min(4, this.bangs + d.pop);
       if (d.dead) this.dead = true;
       for (const k in this.t) if (Number.isFinite(d[k])) this.t[k] = Math.max(0, Math.min(k === 'rpm' ? c.max * 1.1 : k === 'speed' ? 120 : 1, d[k]));
     };
@@ -67,13 +67,14 @@ class Motor extends AudioWorkletProcessor {
     this.intake2 = new Svf();
     this.hiss = new Svf();
     this.flut = new Svf();
+    this.flut2 = new Svf();
     this.tick = new Svf();
     this.crack = new Svf();
     this.w = [0, 0.3];
     this.idleLfo = this.drift = 0;
     this.bangs = this.bangNext = 0;
     this.bang = { v: 0, env: 0, snap: 0, low: 0, ph: 0 };
-    this.f = { on: 0, t: 0, ph: 0, env: 0 };
+    this.f = { on: 0, t: 0, ph: 0, env: 0, hit: 0, tone: 0 };
     this.cut = 0;
     this.seed = 1 + Math.floor(Math.random() * 1e6);
     this.n1 = this.n2 = this.n3 = 0;
@@ -123,7 +124,7 @@ class Motor extends AudioWorkletProcessor {
       // Begrenzer: Zündung fällt in schnellen Schüben aus
       if (S.lim > 0.5) {
         this.cut += 1 / sr;
-        if (this.cut > 0.078) (this.cut = 0), (this.bangs += this.rnd() < 0.85 ? 1 : 0);
+        if (this.cut > 0.078) (this.cut = 0), (this.bangs += this.rnd() < 0.22 ? 1 : 0);
       } else this.cut = 0;
       const dead = S.lim > 0.5 && this.cut > 0.036;
       for (let j = 0; j < this.cyl.length; j++) {
@@ -146,24 +147,24 @@ class Motor extends AudioWorkletProcessor {
         if (y > 0 && y < 0.25) suck += Math.sin(Math.PI * y * 4) * (1 + noise * 0.6);
         if (x < 0.012 || (y > 0 && y < 0.012)) valve += 1;
       }
-      // Fehlzündungen im heißen Rohr: harter Knall, dahinter ein tiefer Stoß
+      // Fehlzündungen im heißen Rohr: kurzes, dumpfes Plopp, das im Motorklang sitzt. Nie lauter als der Motor unter Last
       if (this.bangs > 0 && this.bangNext-- <= 0) {
-        this.bangs = Math.min(9, this.bangs) - 1;
-        const v = (0.55 + this.rnd() * 0.75) * c.pops;
+        this.bangs = Math.min(4, this.bangs) - 1;
+        const v = (0.35 + this.rnd() * 0.65) * c.pops;
         B.v = v;
         B.snap = v;
         B.low = v;
         B.ph = 0;
-        this.bangNext = sr * (0.03 + this.rnd() * this.rnd() * 0.13);
+        this.bangNext = sr * (0.045 + this.rnd() * 0.14);
       }
       let shot = 0;
       if (B.low > 0.002) {
         B.env += (B.v - B.env) * 0.12;
         B.ph += (70 + 110 * B.snap) / sr;
-        shot = this.crack.run(noise, 1500, 0.8) * B.env * 3.4 + gas * B.env * 2.6 + Math.sin(B.ph * TAU) * B.low * 1.5;
-        B.v *= 1 - 130 / sr;
+        shot = this.crack.run(noise, 900, 0.9) * B.env * 0.42 + gas * B.env * 0.4 + Math.sin(B.ph * TAU) * B.low * 0.2;
+        B.v *= 1 - 150 / sr;
         B.snap *= 1 - 60 / sr;
-        B.low *= 1 - 34 / sr;
+        B.low *= 1 - 55 / sr;
       }
       let ex = 0;
       for (let b = 0; b < (c.bank ? 2 : 1); b++) {
@@ -197,12 +198,15 @@ class Motor extends AudioWorkletProcessor {
         if (F.on > 0.01) {
           F.t += 1 / sr;
           if (c.flutter > 0) {
-            // Luft schlägt durch das Verdichterrad zurück: stu-tu-tu-tu, wird langsamer und leiser
-            F.ph += ((34 - 24 * Math.min(1, F.t / 0.75)) * c.flutter) / sr;
+            // Luft schlägt durch das Verdichterrad zurück: stu-tu-tu-tu. Jeder Schlag setzt hart ein, fällt in der
+            // Tonhöhe ab und kommt etwas später und leiser als der vorige
+            F.ph += ((19 - 9 * Math.min(1, F.t / 0.8)) * c.flutter) / sr;
             if (F.ph >= 1) (F.ph -= 1), (F.env = 1);
-            F.env *= 1 - 26 / sr;
-            const e = Math.max(0, F.env - 0.1) * Math.exp(-F.t * 3.1) * F.on;
-            q += this.flut.run(noise * 1.4 + Math.sin(F.env * 34) * 0.5, 900 + 1500 * F.env, 0.35) * e * 0.5;
+            F.env *= 1 - 42 / sr;
+            F.hit += (F.env - F.hit) * 0.012;
+            const e = Math.max(0, F.hit - 0.07) * Math.exp(-F.t * 2.1) * F.on, hz = 620 + 1500 * F.hit;
+            F.tone = (F.tone + hz / sr) % 1;
+            q += (this.flut.run(noise, hz, 0.28) * 1.5 + this.flut2.run(noise, hz * 2.3, 0.4) * 0.6 + Math.sin(F.tone * TAU) * 0.16) * e * FLUTTER;
           }
           if (c.vent > 0) {
             const e = Math.min(1, F.t * 90) * Math.exp(-F.t * 7.5) * F.on;

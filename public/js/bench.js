@@ -8,10 +8,10 @@ export class Bench {
     this.gas = false;
     this.rpm = 0;
   }
-  start(car) {
+  start(car, look) {
     this.stop();
     const M = (this.M = MOTORS[car]);
-    this.cs = audio.createCarSound({ car, type: M.type, pitch: M.pitch }, { volume: 0 });
+    this.cs = audio.createCarSound({ car, look, type: M.type, pitch: M.pitch }, { volume: 0 });
     if (!this.cs) return false;
     this.on = true;
     this.t = 0;
@@ -22,7 +22,14 @@ export class Bench {
     this.cs.setVolume(0.9);
     return true;
   }
+  /* Vorführung: Motor läuft schon, zweimal kräftig Gas und loslassen */
+  blip() {
+    this.t = 1.2;
+    this.rpm = this.M.idle + 900;
+    this.shown = 0.001;
+  }
   stop() {
+    this.shown = 0;
     const c = this.cs;
     this.on = this.gas = false;
     this.cs = null;
@@ -32,6 +39,10 @@ export class Bench {
   }
   frame(dt) {
     if (!this.on) return 0;
+    if (this.shown) {
+      this.shown += dt;
+      this.gas = this.shown < 1.15 || (this.shown > 1.95 && this.shown < 2.6);
+    }
     const M = this.M, gas = this.gas && this.t > 1.1;
     this.t += dt;
     let want = M.idle, fast = 3.4, thr = 0;

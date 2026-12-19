@@ -66,8 +66,33 @@ test('Motor: Leerlauf gut hörbar, im Schub nie weg, unter Last am lautesten', (
     assert.ok(i > -19 && i < -5, `${id}: Leerlauf ${i}`);
     assert.ok(c > -15 && c < -4, `${id}: Schub ${c}`);
     const stress = render('motor', m, { rpm: m.max, thr: 1, load: 1, boost: 1, pop: 8, bov: 1, lim: 1, reverse: 1, speed: 40, run: 1 }, 0.55);
-    assert.ok(stress.peak > full.peak * 1.2, `${id}: Fehlzündungen knallen`);
   }
+});
+
+test('Fehlzündungen sitzen im Motorklang, das Flattern des Laders hebt sich ab', () => {
+  for (const [id, m] of Object.entries(MOTORS)) {
+    const state = { rpm: m.idle + 0.7 * (m.max - m.idle), run: 1 }, play = (extra) => {
+      const p = new processors.motor({ processorOptions: m });
+      render('motor', m, state, 0.5, p);
+      return render('motor', m, { ...state, ...extra }, 0.85, p);
+    };
+    const full = render('motor', m, { ...state, thr: 1, load: 1 }), calm = play({}), pops = play({ pop: 4 }), blow = play({ bov: 1 });
+    console.log(`${id}: Knall ${db(pops.peak, full.peak).toFixed(1)} dB gegen Volllast, Flattern ${db(blow.side, calm.side).toFixed(1)} dB über Schub`);
+    assert.ok(pops.peak < full.peak * 1.25, `${id}: Knall ${pops.peak} gegen ${full.peak}`);
+    if (m.turbo) assert.ok(blow.side > calm.side * 4, `${id}: Flattern geht unter`);
+    else assert.ok(blow.side < calm.side * 1.5, `${id}: Sauger hat keinen Lader`);
+  }
+});
+
+test('Lader: bläst beim Lupfen und beim Schalten ab, ohne Druck nicht', async () => {
+  const { Boost } = await import(pathToFileURL(path.join(dir, 'motors.mjs')).href), M = MOTORS.s15;
+  const spool = () => { const b = new Boost(); for (let i = 0; i < 90; i++) b.step(1 / 60, 6000, 1, M); return b; };
+  assert.ok(spool().step(1 / 60, 6000, 0, M) > 0.7);
+  assert.ok(spool().step(1 / 60, 6000, 1, M, true) > 0.7);
+  let b = spool(), hits = 0;
+  for (let i = 0; i < 60; i++) hits += b.step(1 / 60, 6000, Math.max(0, 1 - i / 15), M) > 0; // Trigger über 0,25 s losgelassen
+  assert.equal(hits, 1);
+  assert.equal(new Boost().step(1 / 60, 6000, 0, M, true), 0);
 });
 
 test('Rückwärts klingt der Motor wie vorwärts', () => {
