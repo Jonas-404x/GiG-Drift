@@ -1,9 +1,10 @@
 /* Alle Einstellungen mit Standardwert und Bedienelement.
    Zeile: [Schlüssel, Name, Art, …]. Arten: toggle | range (min, max, Schritt, Anzeige) | pick ([[Wert, Name], …]) */
+export const clock = (h) => (h < 0 ? "Wie die Strecke" : `${Math.floor(h) % 24}:${String(Math.round((h % 1) * 60)).padStart(2, "0")} Uhr`);
 const pct = (v) => Math.round(v * 100) + " %";
 export const TABS = {
   grafik: ["Grafik", [
-    ["quality", "Grafik-Preset", "pick", [["auto", "Automatisch"], ["0", "Niedrig"], ["1", "Mittel"], ["2", "Hoch"]]],
+    ["quality", "Grafik-Preset", "pick", [["auto", "Automatisch"], ["potato", "Potato"], ["0", "Niedrig"], ["1", "Mittel"], ["2", "Hoch"]]],
     ["res", "Auflösung", "range", 0.5, 1, 0.05, pct],
     ["bloom", "Leuchten um Lichter", "toggle"],
     ["shadows", "Schatten", "toggle", "menu"],
@@ -11,6 +12,7 @@ export const TABS = {
     ["strobes", "Blitzer anzeigen", "toggle"],
     ["fps", "Bildrate anzeigen", "toggle"],
   ]],
+  zeit: ["Uhrzeit", [["time", "Uhrzeit", "time", -1, 24, 0.25, clock]]],
   sound: ["Sound", [
     ["volume", "Gesamt", "range", 0, 1, 0.05, pct],
     ["engine", "Motor und Turbo", "range", 0, 1.5, 0.05, pct],
@@ -46,7 +48,7 @@ export const TABS = {
   spiel: ["Spiel", []],
 };
 export const DEFAULT_OPT = {
-  quality: "auto", res: 1, bloom: true, shadows: true, smoke: 1, strobes: true, fps: false,
+  quality: "auto", res: 1, bloom: true, shadows: true, smoke: 1, strobes: true, fps: false, time: -1,
   volume: 0.8, engine: 1, tyres: 1, effects: 1, clicks: 1, music: 0.6, drive: 0,
   steer: 1, dead: 0.09, vib: true,
   camera: 0, fov: 0, dist: 0, shake: 1, look: 1, garage: 1, invert: false, wait: 1.4,
@@ -72,7 +74,7 @@ export function selectQuality(options, value) {
 export const raceOpt = (o) => ({
   cam: { fov: o.fov, dist: o.dist, shake: o.shake, look: o.look, invert: o.invert, wait: o.wait },
   hud: { size: o.size, map: o.map, tacho: o.tacho, score: o.score, mph: o.mph },
-  smoke: o.smoke, strobes: o.strobes, names: o.names,
+  time: o.time, smoke: o.smoke, strobes: o.strobes, names: o.names,
 });
 /* Quellen der Modelle: CC BY verlangt die Nennung im Spiel */
 export const CREDITS = [
@@ -80,5 +82,7 @@ export const CREDITS = [
   ["Nissan 180sx [FREE]", "autoNgraphic", "none-b37cea6e8a864a2aa602934ddb0e6ff0"],
   ["Toyota AE86 Sprinter Trueno Zenki", "Martin Trafas", "none-a5737bf3cc9b4179a6e5ebe173ff70d9"],
   ["Mazda RX-7", "wallon", "none-45cb02e634ed477a9a04bb19813443f2"],
-  ["Nissan skyline GTR r34", "CREATIVE INTELLIGENCE", "none-f621f91e2e4847b697cf7df4e30a42e4"],
+  ["GTR-r34", "ARjun.JS", "gtr-r34-f040d64eefbb41fc9766aef2fd1f0f0a"],
+  ["BMW M3 E46", "mmcworks", "none-f1b00ff37d504629b10031da32bc7497"],
+  ["Lamborghini Centenario LP-770 Interior SDC", "Lambo_SC04", "none-d679af35b5694301a185c7454a700c73"],
 ];

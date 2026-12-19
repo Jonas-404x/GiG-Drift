@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { canvasTex, FONT, rng } from "./world.js";
 const TAU=Math.PI*2;
-export function buildCoast({track,add,inst,q,anim,asphalt,Quads,trees}) {
+export function buildCoast({track,add,inst,q,anim,asphalt,Quads,trees,M}) {
   const C=track.lot.city.coast, D=C.distance, H=C.height,R=rng(5843);
   const road=new Quads(), rails=new Quads(true), lines=new Quads(true), frames=new Quads(true), lights=new Quads(true);
   const color=c=>new THREE.Color(c), white=color(0xf6e9d7), gold=color(0xf6ac37), dark=color(0x282e3b), steel=color(0x67778c), pale=color(0xa6acb4), orange=color(0xdb5030), red=color(0xb22623);
@@ -241,11 +241,11 @@ export function buildCoast({track,add,inst,q,anim,asphalt,Quads,trees}) {
   add(earth.geo(),new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}));
   // Water with two superimposed ripple directions and a long broken sunset reflection.
   const sea=new THREE.ShaderMaterial({
-    uniforms:{time:{value:0}}, vertexShader:`
+    uniforms:{time:{value:0},amb:M.sea={value:1}}, vertexShader:`
     varying vec3 pos;
     void main(){vec4 p=modelMatrix*vec4(position,1.);pos=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`,
     fragmentShader:`
-    varying vec3 pos;uniform float time;
+    varying vec3 pos;uniform float time,amb;
     void main(){
       vec2 p=pos.xz;vec3 v=normalize(cameraPosition-pos);
       float a=sin(dot(p,vec2(.72,2.5))+time*1.2+sin(p.x*.62+time));
@@ -256,7 +256,7 @@ export function buildCoast({track,add,inst,q,anim,asphalt,Quads,trees}) {
       vec3 sky=mix(vec3(.025,.085,.118),vec3(.37,.32,.43),f);
       float glint=pow(max(0.,dot(reflect(-v,n),normalize(vec3(.62,.28,.66)))),90.);
       vec3 c=sky+vec3(2.,.87,.39)*glint+vec3(.012,.017,.024)*(a+b);
-      gl_FragColor=vec4(mix(c,vec3(.35,.25,.30),smoothstep(230.,1250.,d)),1.);
+      gl_FragColor=vec4(mix(c,vec3(.35,.25,.30),smoothstep(230.,1250.,d))*amb,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`});
@@ -333,6 +333,6 @@ export function buildHorizon({root,anim,q}){
   for(const [name,arr] of [["position",vertices],["color",colors]])g.setAttribute(name,new THREE.Float32BufferAttribute(arr,3));
   g.setIndex(indices);
   const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:false}));
-  m.name="Fuji / sunset";root.add(m);
+  m.material.userData.far=true;m.name="Fuji / sunset";root.add(m);
   anim.push((t,cam)=>m.position.set(cam.position.x*.89,0,cam.position.z*.89));
 }

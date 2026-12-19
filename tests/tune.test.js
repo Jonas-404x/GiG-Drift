@@ -60,3 +60,10 @@ test("Online kommen Tuning und Licht bei den anderen an", async (t) => {
   await rpc(a, "me", { look: { car: "rx7" } });
   assert.equal((await swap).players.find((p) => p.id === a.id).look.wing, "");
 });
+
+test("R34: Haube und Anbauteile, aber kein Blitzer im Motorraum", () => {
+  const l = T.clean({ hood: "carbon", wing: "wing_gt", rear: "diffuser", coat: "pearl", strobe: "all" }, "r34");
+  assert.deepEqual([l.hood, l.wing, l.rear, l.coat, l.strobe], ["carbon", "wing_gt", "", "pearl", "head,grill"]);
+  assert.equal(T.clean({ hood: "gold", coat: "gold" }, "r34").hood, "");
+  assert.equal(T.clean({ hood: "carbon" }, "m3").hood, "");
+});

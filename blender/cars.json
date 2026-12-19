@@ -177,46 +177,127 @@
  },
  "r34": {
   "front": -1,
-  "length": 4.6,
-  "wheelF": 1.31,
-  "wheelR": -1.29,
-  "wheelL": 0.73,
-  "wheelZ": 0.32,
+  "length": 4.56,
+  "boundsSkipDropped": true,
+  "tight": true,
+  "wheelF": 1.345,
+  "wheelR": -1.255,
+  "wheelL": 0.69,
+  "wheelZ": 0.335,
   "frontFromRear": true,
-  "wheelParts": "tire__s|wheel__s|material_10|Object_(33|42|205|214)_|Object_(33|42|205|214)\\|",
-  "brakeParts": "material_10",
-  "drop": "GTR_MISC|0020_cha|Object_(60|61|62|72)(_|\\|)|^Object_(32|41)(_|\\|)",
-  "doorParts": "Object_(11[3-9]|12[0-9])(_|\\|)",
-  "doorHinge": 0.58,
-  "hingeL": 0.8,
-  "trunkParts": "Object_(5[7-9]|6[0-2]|18[89]|19[0-3])(_|\\|)",
-  "trunkHinge": [
-   -1.46,
-   1.0
+  "wheelParts": "Nismo_alloy|Tire|Disc_|\\|material\\.001|Object_(19|39|185|187)\\|",
+  "brakeParts": "\\|material\\.001",
+  "drop": "Object_45\\||material01|Object_(21|42|155|161)\\||Material\\.02[1238]|Object_(107|108|109|175|177|178|189)\\|",
+  "thin": {
+   "Object_(10|31|172|180)\\|": 0.03,
+   "material\\.001": 0.12,
+   "Disc_Spiral": 0.2,
+   "Object_(146|147)\\|": 0.35,
+   "Object_(142|144)\\|": 0.6
+  },
+  "doorParts": "Object_(67|69|73|75|77|81)\\|",
+  "doorBox": [
+   -0.6,
+   0.8,
+   0.24,
+   1.3,
+   0.44
   ],
+  "doorHinge": 0.75,
+  "hingeL": 0.8,
+  "steerBox": [
+   0.22,
+   0.37,
+   0.56,
+   0.97,
+   -0.52,
+   -0.1
+  ],
+  "splitParts": {
+   "Object_134\\|": "exhaust",
+   "Object_132\\|": "kit_wing_gt",
+   "Object_130\\|": "kit_front_race"
+  },
   "roles": [
    [
-    "remap__p",
+    "Object_124\\|",
+    "bonnet"
+   ],
+   [
+    "\\|Main$",
     "paint"
    ],
    [
-    "glass__s",
+    "Windshield",
     "glass"
    ],
    [
-    "tire__s",
+    "Object_89\\|",
+    "lens"
+   ],
+   [
+    "Object_(130|132)\\|",
+    "part"
+   ],
+   [
+    "Object_77\\|",
+    "mirror"
+   ],
+   [
+    "Tire",
     "tyre"
    ],
    [
-    "wheel__s",
+    "Object_(10|31|172|180)\\|",
+    "bolt"
+   ],
+   [
+    "Nismo_alloy",
     "rim"
    ],
    [
-    "material_10",
+    "Disc_",
+    "disc"
+   ],
+   [
+    "\\|material\\.001",
     "caliper"
+   ],
+   [
+    "Object_(134|105)\\|",
+    "chrome"
    ]
   ],
-  "steerParts": "^Object_17[1-5](_|\\||$)"
+  "rename": [
+   [
+    "Object_(102|103)\\|",
+    "lamp_head"
+   ],
+   [
+    "Object_91\\|",
+    "lamp_tail"
+   ],
+   [
+    "Object_92\\|",
+    "lamp_inner"
+   ],
+   [
+    "Object_94\\|",
+    "lamp_front"
+   ],
+   [
+    "Object_96\\|",
+    "lamp_side"
+   ],
+   [
+    "Object_98\\|",
+    "lamp_reverse"
+   ],
+   [
+    "Object_99\\|",
+    "lamp_fog"
+   ]
+  ]
  },
  "sx180": {
   "front": 1,

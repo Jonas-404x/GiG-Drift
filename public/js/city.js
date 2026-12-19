@@ -829,7 +829,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
   inst(new THREE.SphereGeometry(1,10,7),new THREE.MeshBasicMaterial({color:col("#ff7039").multiplyScalar(2.35)}),lanterns,([x,y,z],o)=>{
     o.position.set(x,y,z);o.scale.set(.255,.41,.255);
   });
-  buildCoast({track,add,inst,q,anim,asphalt,Quads,trees});
+  buildCoast({track,add,inst,q,anim,asphalt,Quads,trees,M});
 
   /* ---------- Bäume: Blattkarten mit nach außen zeigenden Normalen ---------- */
   for (const [x, z] of greens) trees.push([x, z, 0.8 + R() * 0.3, R() * TAU, 0]);
@@ -883,6 +883,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
   // Zwei echte Lichter wandern zu den Laternen, die der Kamera am nächsten sind: so streicht das Licht über den Lack
   if (q > 0) {
     const all = [...lamps.map(headAt), ...heads.map((h) => h.slice(0, 3))], L = [0, 1].map(() => new THREE.PointLight(0xffcf98, 0, 22, 1.3)), fwd = new THREE.Vector3(), slot = [null, null];
+    for (const l of L) l.userData.slot = true;
     root.add(...L);
     let next = 0;
     anim.push((t, cam) => {
@@ -896,7 +897,7 @@ export function buildTown({ track, root, add, inst, std, R, M, q, anim, H }) {
           if (slot[i]) (L[i].position.set(...slot[i]), (L[i].intensity = 0));
         }
       }
-      for (const l of L) l.intensity += (46 - l.intensity) * 0.12;
+      for (const l of L) l.intensity += (46 * M.lit - l.intensity) * 0.12;
     });
   }
   for(const s of signals) s[4]=H.xz(s[0],s[1])-.035;

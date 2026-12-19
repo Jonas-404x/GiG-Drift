@@ -16,10 +16,31 @@ class ViewsPass extends Pass {
   }
 }
 
+/* Der Schein um Lichter ist ohnehin weich: in halber Auflösung kostet er ein Viertel und sieht gleich aus.
+   Er wird nicht ins Bild zurückgemalt, sondern erst im letzten Schritt dazugezählt. Sonst müsste die Grafikkarte
+   das kantengeglättete Bild ein zweites Mal zusammenrechnen, und das war der teuerste Teil von allem. */
+class SoftBloom extends UnrealBloomPass {
+  constructor(...a) {
+    super(...a);
+    // Ein einzelner greller Glanzpunkt würde sonst als helles Quadrat aufleuchten
+    const m = this.materialHighPassFilter;
+    m.fragmentShader = m.fragmentShader.replace("texture2D( tDiffuse, vUv );", "min( texture2D( tDiffuse, vUv ), vec4( 5. ) );");
+    const quad = this._fsQuad, draw = quad.render.bind(quad);
+    quad.render = (r) => quad.material !== this.blendMaterial && draw(r);
+  }
+  get glow() {
+    return this.renderTargetsHorizontal[0].texture;
+  }
+  setSize(w, h) {
+    super.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+  }
+}
+
 export class Gfx {
-  constructor(canvas) {
+  /* quality nur, um zu wissen, ob direkt auf den Bildschirm gezeichnet wird: nur dann braucht er selbst Kantenglättung */
+  constructor(canvas, quality = "0") {
     this.canvas = canvas;
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: "high-performance" }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === "0", stencil: true, powerPreference: "high-performance" }));
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.info.autoReset = false;
@@ -40,8 +61,10 @@ export class Gfx {
   setQuality(q) {
     this.auto = q === "auto";
     this.auto0 ??= this.guess();
-    const next = this.auto ? this.auto0 : Number(q);
-    const rebuild = this.q !== next || this.bloomBuilt !== this.opt.bloom;
+    // Potato: wie Niedrig, dazu das billigste Licht, halbe Auflösung und kurze Sicht
+    const was = this.potato, next = this.auto ? this.auto0 : q === "potato" ? 0 : Number(q);
+    this.potato = q === "potato";
+    const rebuild = was !== this.potato || this.q !== next || this.bloomBuilt !== this.opt.bloom;
     this.q = next;
     this.scale = 1;
     this.capped = false;
@@ -55,16 +78,21 @@ export class Gfx {
     this.composer?.dispose();
     this.composer = null;
     if (this.q > 0) {
-      const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2, stencilBuffer: true });
+      const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false });
       this.composer = new EffectComposer(this.renderer, t);
       this.composer.addPass(new ViewsPass(this));
-      if (this.opt.bloom) this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25));
-      this.composer.addPass(new OutputPass());
+      const out = new OutputPass(), bloom = this.opt.bloom && new SoftBloom(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25);
+      if (bloom) {
+        this.composer.addPass(bloom);
+        out.uniforms.tBloom = { get value() { return bloom.glow; } };
+        out.material.fragmentShader = out.material.fragmentShader.replace("varying vec2 vUv;", "uniform sampler2D tBloom;\n varying vec2 vUv;").replace("texture2D( tDiffuse, vUv );", "texture2D( tDiffuse, vUv ) + vec4( texture2D( tBloom, vUv ).rgb, 0. );");
+      }
+      this.composer.addPass(out);
     }
     this.resize(true);
   }
   resize(force = false) {
-    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, ratio = Math.min(devicePixelRatio || 1, [0.8, 1.5, 2][this.q]) * this.scale * this.opt.res;
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, ratio = Math.min(devicePixelRatio || 1, this.potato ? 0.55 : [0.8, 1.5, 2][this.q]) * this.scale * this.opt.res;
     if (!force && this.w === w && this.h === h && this.ratio === ratio) return;
     this.w = w;
     this.h = h;

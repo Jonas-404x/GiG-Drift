@@ -37,9 +37,9 @@ export const factsOf = (id) => {
 const rims = (l) => ["orig", ...T.WHEELS.filter((w) => w !== "orig" && w !== l.car)];
 
 /* own = Sturz im Modell: [vorne, hinten] in Grad */
-export function tuning(l, tab, own, open) {
+export function tuning(l, tab, own, open, lock = () => "") {
   if (tab === "auto") return `<div class="cars" role="radiogroup" aria-label="Auto">${CAR_IDS.map((id) => `<button role="radio" aria-checked="${l.car === id}" data-act="car" data-v="${id}"><b>${P.CARS[id].name}</b><small>${P.CARS[id].sub}</small><small class="nums">${factsOf(id)}</small></button>`).join("")}</div>`;
-  if (tab === "lack") return colors(l, "Lack", "paint", PAINTS);
+  if (tab === "lack") return colors(l, "Farbe", "paint", PAINTS) + `<h2>Lackart</h2><div class="tiles coats" role="radiogroup" aria-label="Lackart">${T.COATS.map(([v, n]) => `<button class="tile" role="radio" aria-checked="${l.coat === v}" data-act="look" data-k="coat" data-v="${v}"${lock(v) ? "" : " data-pre"}><span class="coat ${v || "gloss"}" style="--c:${l.paint}"></span><b>${n}</b>${lock(v) ? `<small>${lock(v)}</small>` : ""}</button>`).join("")}</div>`;
   if (tab === "felgen") {
     const list = rims(l);
     return `<div class="tiles" role="radiogroup" aria-label="Felgen">${list.map((w) => tile(l, "wheel", w, P.CARS[w === "orig" ? l.car : w].rims + (w === "orig" ? " (Serie)" : ""), wheelKey(l, w), "rim")).join("")}</div>${colors(l, "Farbe", "rim", RIMS)}`;
@@ -53,6 +53,7 @@ export function tuning(l, tab, own, open) {
     const K = T.PARTS[l.car];
     return chips(l, "Material der Teile", "finish", T.FINISH) + `<div class="folds">${Object.entries(K).map(([k, [name, opts]]) => fold(k, open, name, nameOf(opts, l[k]), () => {
       if (k === "banner") return chips(l, "Schriftzug", k, opts).replaceAll("data-pre", 'data-pre data-shot="banner" lang="ja"') + (l.banner ? colors(l, "Farbe", "bannerC", BAND) : "");
+      if (k === "hood") return chips(l, name, k, opts);
       return `<div class="tiles" role="radiogroup" aria-label="${name}">${opts.map(([v, n]) => tile(l, k, v, n, v && partKey(l, v), k)).join("")}</div>`;
     })).join("")}</div>`;
   }
@@ -77,6 +78,6 @@ export const PRESETS = {
 /* Was für den offenen Reiter an Bildern gebraucht wird: [Schlüssel, Art, Teil] */
 export function picsFor(l, tab, open) {
   if (tab === "felgen") return rims(l).map((w) => [wheelKey(l, w), "wheel", w]);
-  if (tab === "teile" && T.PARTS[l.car][open] && open !== "banner") return T.PARTS[l.car][open][1].filter((e) => e[0]).map(([v]) => [partKey(l, v), "part", v]);
+  if (tab === "teile" && T.PARTS[l.car][open] && !["banner", "hood"].includes(open)) return T.PARTS[l.car][open][1].filter((e) => e[0]).map(([v]) => [partKey(l, v), "part", v]);
   return [];
 }

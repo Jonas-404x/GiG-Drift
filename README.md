@@ -33,6 +33,10 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 
 **Burnout:** Gas und Bremse zugleich halten. Mit Lenkung schwenkt das Heck um die Vorderräder.
 
+**Uhrzeit:** im Pausenmenü oder unter Einstellungen frei wählbar. Laternen, Schilder und Fenster gehen abends von selbst an. Sie gilt nur für das eigene Bild.
+
+**Grafik:** Hoch, Mittel, Niedrig und Potato. Alle Stufen zeigen dieselben Autoformen, gespart wird an Texturen, Spiegelungen, Schatten und Auflösung. Potato ist für sehr schwache Rechner gedacht.
+
 **Kamera:** rechte Maustaste halten und ziehen, mit dem Mausrad zoomen. Beim Weiterfahren kehrt sie von selbst zurück, `R` zentriert sofort. `C` wechselt zwischen Nah, Weit, Haube und Cockpit. Am Gamepad übernimmt der rechte Stick.
 
 ## Aufbau
@@ -53,6 +57,11 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/js/motor-worklet.js`, `motors.js` | Motor- und Reifenklang, Motordaten je Auto |
 | `public/js/engine-audio.js` | Tonsystem und einfacher Ersatzklang |
 | `public/js/yard.js`, `world.js` | Hafenplatz, Neon Bay und Pass |
+| `public/js/sky.js` | Tageszeiten: Himmel, Sonne, Dunst, Laternen |
+| `public/js/cheap.js` | Billige Materialien für Potato |
+| `public/js/backdrop.js` | Nachtkulisse hinter Menü und Garage |
+| `public/js/account.js`, `stats.js` | GiG-Konto und Fahrstatistik, siehe [ACCOUNT-INTEGRATION.md](ACCOUNT-INTEGRATION.md) |
+| `account-proxy.js` | Reicht Kontoanfragen an GiG Games weiter |
 | `public/js/cones.js` | Umfahrbare Pylonen |
 | `public/js/music.js` | Menümusik, live erzeugt |
 | `public/models/` | Autos und Quellen ([CREDITS.md](public/models/CREDITS.md)) |
@@ -82,12 +91,12 @@ Umgebungsvariablen sind nicht nötig, `PORT` setzt Render selbst. `render.yaml` 
 
 1. Modell als `.glb` laden, Lizenz prüfen und in `public/models/CREDITS.md` eintragen.
 2. In `blender/cars.json` einen Eintrag anlegen: welche Materialien Lack, Glas, Reifen sind und welche Objekte zu Türen, Haube und Rädern gehören.
-3. Aufbereiten, das schreibt `<id>.glb`, `<id>_low.glb` und `<id>.json`:
+3. Aufbereiten, das schreibt `<id>.glb`, `<id>_low.glb` (gleiche Form, kleine Texturen), `<id>_far.glb` (für Autos in der Ferne) und `<id>.json`:
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python blender/prepare_car.py -- <id> <quelle.glb> public/models
 ```
 
-4. `CARS` in `drift-physics.js` ergänzen, dazu `DEFAULT` und `LAMPS` in `car.js`, `EYES` in `car.js`, der Motor in `motors.js`, Eintrag in `WHEELS` in `drift-tune.js`.
+4. `CARS` in `drift-physics.js` ergänzen, dazu `DEFAULT` und `LAMPS` in `car.js`, `EYES` in `car.js`, die Rohrenden `PIPES` in `fx.js`, die Instrumente in `dash.js`, der Motor in `motors.js`, Eintrag in `WHEELS` in `drift-tune.js`.
 
 Übernahme in GiG Games: siehe [INTEGRATION.md](INTEGRATION.md).

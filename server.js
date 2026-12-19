@@ -38,6 +38,7 @@ function createServer() {
   const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 64 * 1024, perMessageDeflate: false });
   const PUB = path.join(__dirname, "public"), THREE = path.join(__dirname, "node_modules/three");
   app.disable("x-powered-by");
+  app.set("trust proxy", 1); // Render steht davor: sonst teilen sich alle Besucher eine Adresse
   require("./account-proxy").mountAccounts(app);
   app.get("/health", (q, r) => r.json({ ok: true }));
   app.use("/vendor/three/build", express.static(path.join(THREE, "build"), { maxAge: "1d" }));
@@ -158,7 +159,7 @@ function createServer() {
     function enter(room, d, now) {
       code = room.code;
       socket.join(code);
-      room.players.set(socket.id, { id: socket.id, name: socket.data.account?.username || text(d.name, 14) || "Fahrer", look: cleanLook(d.look, LOOK) });
+      room.players.set(socket.id, { id: socket.id, name: socket.data.account?.username || text(d.name, 14) || "Fahrer", gig: !!socket.data.account, look: cleanLook(d.look, LOOK) });
       room.settings = cleanSettings({}, room.settings, room.players.size);
       board(room, room.players.get(socket.id), now);
       push(room);

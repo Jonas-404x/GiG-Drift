@@ -1,7 +1,7 @@
 /* Die Fahrt: verbindet Sitzung, Welt, Autos, Effekte, Kameras, Anzeige und Ton.
    Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
 import * as THREE from "three";
-import { buildWorld, makeRaceEnv, MOODS } from "./world.js";
+import { buildWorld, makeRaceEnv, lookAt } from "./world.js";
 import { Car, loadCar, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
 import { Cones } from "./cones.js";
@@ -35,6 +35,8 @@ class ChaseCam {
     this.off = { yaw: 0, pitch: 0, zoom: 0 };
     this.away = 99; // Sekunden Fahrt seit dem Loslassen
     this.eye = new THREE.Vector3();
+    this.walls = []; // Häuser der Strecke, setzt die Fahrt
+    this.pull = 1;
     this.q = new THREE.Quaternion();
   }
   /* Maus oder rechter Stick ziehen die Kamera um das Auto. Beim Weiterfahren kehrt sie von selbst zurück. */
@@ -59,6 +61,18 @@ class ChaseCam {
     const k = 1 - Math.exp(-dt * 20);
     for (const n in o) o[n] += (w[n] - o[n]) * k;
     return smooth(0.02, 0.35, Math.abs(o.yaw) + Math.abs(o.pitch) + Math.abs(o.zoom));
+  }
+  /* Wie viel vom Weg zur Kamera frei ist, 0…1. Tastet sich in Schritten vor, die so groß sind wie der Abstand zur nächsten Wand. */
+  room(s, dx, dz, dist) {
+    const near = this.walls.filter((e) => Math.abs(s.x - e[0]) < e[2] + dist + 1 && Math.abs(s.z - e[1]) < e[3] + dist + 1);
+    if (!near.length) return 1;
+    for (let t = 0, i = 0; i < 24; i++) {
+      const d = Math.min(...near.map((e) => P.boxDist(e, s.x + dx * t, s.z + dz * t))) - 0.35;
+      if (d < 0.04) return Math.max(0.06, t / dist);
+      t += d;
+      if (t >= dist) break;
+    }
+    return 1;
   }
   update(s, dt, g, left, back, look = NEUTRAL, car) {
     const c = this.camera, inside = this.mode === 3 && car?.wheel && EYES[car.model.id], hood = this.mode === 2, far = this.mode === 1;
@@ -94,7 +108,11 @@ class ChaseCam {
       const dist = (far ? 7.4 : 5.5) + this.opt.dist + s.speed * 0.014 - s.boosting * 0.35 - intro * 0.6, h = (far ? 2.75 : 1.95) + this.opt.dist * 0.22 - intro * 0.95;
       // Dieselbe Formel für normale und freie Ansicht: Kugel um das Auto, ohne Versatz ergibt sich die normale
       const R = Math.max(2.5, Math.hypot(dist, h - AIM) * Math.exp(o.zoom)), p = clamp(Math.atan2(h - AIM, dist) + o.pitch, -0.12, 1.35), a = yaw + o.yaw, sa = Math.sin(a), ca = Math.cos(a), flat = Math.cos(p) * R;
-      c.position.set(s.x - sa * flat + j(), Math.max(g.y + 0.22, this.y + AIM + Math.sin(p) * R - g.slope * flat * 0.55 * Math.cos(o.yaw)) + j(), s.z - ca * flat + j());
+      // Steht ein Haus im Weg, rückt die Kamera sofort davor und danach sanft wieder zurück
+      const room = this.room(s, -sa, -ca, flat);
+      this.pull = room < this.pull ? room : this.pull + (room - this.pull) * (1 - Math.exp(-dt * 3));
+      const fl = flat * this.pull;
+      c.position.set(s.x - sa * fl + j(), Math.max(g.y + 0.22, this.y + AIM + Math.sin(p) * R + (flat - fl) * 0.36 - g.slope * fl * 0.55 * Math.cos(o.yaw)) + j(), s.z - ca * fl + j());
       const L = 3.2 * (1 - intro) * (1 - f);
       c.lookAt(s.x + sa * L, this.y + 0.82 - intro * 0.25 - f * 0.2 + g.slope * L, s.z + ca * L);
       c.rotateZ(this.roll * (1 - f) * (back ? -1 : 1));
@@ -123,12 +141,13 @@ export class Race {
     return Promise.all([loadCar(e.look.car, low, this.base), loadKit(e.look, low, this.base).catch(() => {})]).then(([m]) => m);
   }
   add(e, model) {
-    const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base, me ? this.env.vehicle?.texture : null);
+    const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base, me ? this.env?.vehicle?.texture : null, me, this.gfx.potato);
+    car.daylight = !this.world.mood.lit;
     car.strobes = this.opt?.strobes !== false;
     car.entry = e;
     this.scene.add(car.group);
     this.fx.attach(car);
-    if (me) {
+    if (me && !this.gfx.potato) {
       const l = new THREE.SpotLight(0xe6eeff, this.session.track.def.mood === "city" ? 210 : 170, 80, 0.5, 0.8, 1.25);
       l.position.set(0, 0.75, 2.1);
       l.target.position.set(0, 0.1, 16);
@@ -144,6 +163,7 @@ export class Race {
     // Namen nur über Menschen, sonst wird es unübersichtlich
     if (!e.bot && (!me || n > 1) && this.opt?.names !== false) car.group.add((car.tag = nameTag(e.name)));
     this.cars.set(e.id, car);
+    if (!me) loadCar(e.look.car, "far", this.base).then((m) => car.addFar(m), () => {});
   }
   remove(id) {
     const c = this.cars.get(id);
@@ -173,22 +193,22 @@ export class Race {
     await Promise.all(S.roster.map((e) => this.model(e).then(() => this.onload?.(0.08 + (0.52 * ++got) / S.roster.length))));
     if (this.dead) return;
     await pause();
-    const scene = (this.scene = new THREE.Scene()), mood = S.track.def.mood;
-    r.toneMappingExposure = MOODS[mood].exposure;
+    const scene = (this.scene = new THREE.Scene());
     this.sceneQuality = q;
-    this.world = buildWorld(scene, S.track, P, q);
-    this.env = makeRaceEnv(r, mood, q);
-    scene.environment = this.env.background.texture;
-    scene.environmentIntensity = MOODS[mood].envI;
+    this.hour = this.opt?.time ?? -1;
+    this.potato = this.gfx.potato;
+    this.world = buildWorld(scene, S.track, P, q, this.hour, this.potato);
+    this.light();
     this.onload?.(0.78);
     await pause();
     if (this.dead) return;
-    this.fx = new Effects(scene, mood, q, this.opt?.smoke ?? 1);
+    this.fx = new Effects(scene, this.world.mood, q, this.opt?.smoke ?? 1);
     if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
     for (const e of S.roster) this.add(e, await this.model(e));
     const rects = LAYOUT[n] || LAYOUT[4], tall = innerHeight > innerWidth;
     this.views = S.humans.map((id, i) => {
       const rect = n === 2 && tall ? [0, i * 0.5, 1, 0.5] : rects[i], cam = new ChaseCam(this.camera || 0, this.opt?.cam), box = document.createElement("div");
+      cam.walls = (S.track.lot?.islands || []).filter((e) => !e[5] || ["city", "homes", "tower", "shop"].includes(e[5].kind));
       box.className = "view";
       box.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
       this.root.append(box);
@@ -220,6 +240,34 @@ export class Race {
     if (this.dead) return;
     this.gfx.render(0); // Texturen vor dem Losfahren hochladen
     this.ready = true;
+  }
+  /* Spiegelbild des Himmels passend zur Uhrzeit. Im Potato-Modus spiegelt nichts. */
+  light() {
+    const L = this.world.mood, old = this.env;
+    this.gfx.renderer.toneMappingExposure = L.exposure;
+    this.env = this.gfx.potato ? null : makeRaceEnv(this.gfx.renderer, L, this.gfx.q);
+    this.scene.environment = this.env?.background.texture || null;
+    this.scene.environmentIntensity = L.envI;
+    for (const c of this.cars.values()) {
+      c.daylight = !L.lit;
+      if (old?.vehicle) for (const m of Object.values(c.mats)) if (m.envMap === old.vehicle.texture) m.envMap = this.env?.vehicle?.texture || null;
+    }
+    old?.vehicle?.dispose();
+    old?.background.dispose();
+  }
+  /* Uhrzeit während der Fahrt umstellen */
+  setTime(hour) {
+    this.wantHour = hour;
+  }
+  // Beim Ziehen am Regler höchstens ein paar Mal je Sekunde, der Himmel wird jedes Mal neu gemalt
+  dial() {
+    const hour = this.wantHour ?? this.hour, t = performance.now();
+    if (hour === this.hour || t < (this.nextDial || 0)) return;
+    this.nextDial = t + 110;
+    this.hour = hour;
+    this.world.setTime(hour);
+    this.light();
+    this.fx.light(this.world.mood);
   }
   ground(s) {
     const n = P.nearest(this.session.track, s.x, s.z, s.ti), H = this.world.H;
@@ -255,7 +303,9 @@ export class Race {
     const car = this.cars.get(id), view = me && S.humans.length < 2 ? this.views[0] : null, li = s.li ?? 1, M = MOTORS[car.entry.look.car] || MOTORS.s15, { idle } = M, red = P.CARS[s.car].redline;
     e.cs.horn(li & LIGHT.horn && (me || dist < 60));
     if (me && car.ticked) e.cs.relay(car.wasLit);
+    const along = s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading), brake = along > -0.5 ? Math.max(s.brake || 0, 0) : 0;
     e.cs.update({
+      brake, lock: brake > 0.8 && s.speed > 9, reverse: along < -0.5, slide: s.speed * Math.abs(Math.sin(s.slip)),
       // Die Physik dreht im Stand etwas höher als ein echter Leerlauf: unten auf die echte Drehzahl ziehen
       rpm: s.rpm < 2000 ? idle + (Math.max(0, s.rpm - 1350) / 650) * (2000 - idle) : s.rpm, idleRpm: idle, maxRpm: red, throttle: thr, speed: s.speed,
       slip: clamp((Math.abs(s.slip) - 0.1) * 1.7 * Math.min(1, s.speed / 9) + (s.speed < 8 && s.wheel > 8 ? 0.8 : 0), 0, 1),
@@ -320,37 +370,43 @@ export class Race {
       v.cam.update(e.s, dt, e.g, (S.startsAt - now) / 1000, v.back, v.look, e.car);
       if (dt && (Math.abs(e.s.slip) > 0.2 && e.s.speed > 6 || e.s.hit > 2 || (e.s.brake > 0.9 && e.s.wheel > 7 && e.s.speed < 4)) && (v.rum = (v.rum || 0) - dt) < 0) (v.rum = 0.1), this.input.rumble(this.devices[v.id] || "none", e.s.hit > 2 ? 0.9 : 0.08, e.s.hit > 2 ? 0.8 : 0.18 + Math.abs(e.s.slip) * 0.25);
       v.hud.update(dt, e.s, list);
+      if (dt && v === this.views[0] && now >= S.startsAt) this.onstat?.(dt, e.s, e.look.car, S.info(v.id)?.score || 0);
+    }
+    for (const v of this.views) v.cam.camera.far = this.potato ? 420 : 2600;
+    // Andere Autos ab einer gewissen Entfernung einfacher zeichnen; kleiner Puffer, damit nichts hin und her springt
+    const reach = this.potato ? 13 : [20, 30, 45][this.gfx.q];
+    for (const c of this.cars.values()) {
+      if (!c.far) continue;
+      const p = c.group.position, d = Math.min(...this.views.map((v) => v.camera.position.distanceTo(p)));
+      c.setFar(d > reach + (c.isFar ? -2 : 2));
     }
     this.cones?.update(dt, list.map((l) => l.s));
     this.world.update(this.t, this.views[0].camera);
   }
   // Nur die Darstellung wechseln. Physik, Session, Kamera und Punkte bleiben bestehen.
   async refreshQuality() {
-    const {q,renderer}=this.gfx, S=this.session, request=Symbol();
+    const {q}=this.gfx, S=this.session, request=Symbol();
     this.qualityRequest=request;
     const drivers=S.humans.map(id=>this.cars.get(id)).filter(Boolean);
     const models=await Promise.all(drivers.map(c=>this.model(c.entry)));
-    if (this.dead || request!==this.qualityRequest || this.sceneQuality===q) return;
-    const changeDetail=(this.sceneQuality===0)!==(q===0);
-    const oldEnv=this.env;
-    if(changeDetail) {
-      this.env=makeRaceEnv(renderer,S.track.def.mood,q);
-      this.scene.environment=this.env.background.texture;
-    }
+    if (this.dead || request!==this.qualityRequest || (this.sceneQuality===q && this.potato===this.gfx.potato)) return;
+    const spud=this.gfx.potato!==this.potato, changeDetail=spud || (this.sceneQuality===0)!==(q===0);
+    this.potato=this.gfx.potato;
     this.world.dispose();
-    this.world=buildWorld(this.scene,S.track,P,q);
+    this.world=buildWorld(this.scene,S.track,P,q,this.hour,this.potato);
+    if(changeDetail) this.light();
     this.world.update(this.t,this.views[0].camera);
     for(const v of this.views) v.minScale=q > 0 ? .8 : .5;
     if(changeDetail) {
-      drivers.forEach((car,i)=>{
+      const all=spud ? [...this.cars.values()] : drivers, got=spud ? await Promise.all(all.map(c=>this.model(c.entry))) : models;
+      if (this.dead) return;
+      all.forEach((car,i)=>{
         const id=car.entry.id,s=S.cars.get(id);
         if(!s || this.cars.get(id)!==car) return;
         this.remove(id);
-        this.add(car.entry,models[i]);
+        this.add(car.entry,got[i]);
         this.cars.get(id).update(s,0,this.ground(s));
       });
-      oldEnv.vehicle?.dispose();
-      oldEnv.background.dispose();
     }
     this.sceneQuality=q;
   }
@@ -362,6 +418,7 @@ export class Race {
       v.hud.setOpt(opt.hud);
     }
     for (const c of this.cars.values()) c.strobes = opt.strobes;
+    this.setTime(opt.time);
   }
   /* Anhalten und weiterfahren: die Zeit läuft weich aus und wieder an */
   hold(on) {
@@ -370,6 +427,7 @@ export class Race {
   }
   frame(dt) {
     if (!this.ready) return;
+    this.dial();
     this.pace = clamp((this.pace ?? 1) + (this.held ? -dt / 0.75 : dt / 0.6), 0, 1);
     if (this.held && !this.pace && !this.session.paused) {
       this.session.paused = true;

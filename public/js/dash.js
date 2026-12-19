@@ -13,7 +13,7 @@ export const DASH = {
   sx180: { at: [0.346, 0.668, 0.5255], tilt: 0.302, size: [0.365, 0.1], off: 0.005, back: "#0b0c0d", style: { face: null, ink: "#e9e7e0", lit: "#ffd9a0", red: "#e02a1e", needle: "#ff5a22" }, dials: [[-0.148, -0.006, 0.024, "fuel"], [-0.06, 0, 0.043, "kmh", 260], [0.06, 0, 0.043, "rpm", 9], [0.148, -0.006, 0.024, "temp"]] },
   // Digitalcockpit des AE86
   ae86: { at: [-0.373, 0.8, 0.5565], tilt: 0.149, size: [0.318, 0.118], off: 0.006, back: "#04080a", draw: vfd },
-  r34: { at: [-0.425, 0.912, 0.5385], tilt: 0.332, size: [0.48, 0.13], off: 0.016, style: { face: ["#f1efe9", "#d4d2cb"], ink: "#16171a", lit: "#ffe9c8", red: "#d3211a", needle: "#e0231a" }, dials: [[-0.207, -0.028, 0.026, "fuel"], [-0.101, 0.004, 0.051, "kmh", 320], [0.02, 0.004, 0.051, "rpm", 10], [0.107, -0.028, 0.026, "temp"]] },
+  r34: { at: [-0.322, 0.862, 0.5385], tilt: 0.337, size: [0.29, 0.112], off: 0.006, back: "#0b0c0d", style: { face: ["#f1efe9", "#d4d2cb"], ink: "#16171a", lit: "#ffe9c8", red: "#d3211a", needle: "#e0231a" }, dials: [[-0.121, -0.012, 0.021, "fuel"], [-0.049, 0.002, 0.043, "kmh", 320], [0.049, 0.002, 0.043, "rpm", 10], [0.121, -0.012, 0.021, "temp"]] },
   // E46: Tank, Tempo, Drehzahl mit rotem Feld, Temperatur; nachts bernsteinfarben
   m3: { at: [0.336, 0.9305, 0.6315], tilt: 0.241, size: [0.206, 0.066], off: 0.004, back: "#0a0a0b", style: { face: ["#141416", "#0c0c0e"], ink: "#f2efe8", lit: "#ff8a2a", red: "#ff2a1a", needle: "#ff3a1c", ring: "#8f9094" }, dials: [[-0.079, -0.005, 0.0185, "fuel"], [-0.0295, 0.001, 0.0285, "kmh", 280], [0.0295, 0.001, 0.0285, "rpm", 9], [0.079, -0.005, 0.0185, "temp"]] },
   // Vollfarbige Anzeige mit Drehzahlbogen, Gang in der Mitte

@@ -51,14 +51,14 @@ class Motor extends AudioWorkletProcessor {
   constructor(o) {
     super();
     const c = (this.c = o.processorOptions), sr = sampleRate;
-    this.s = { rpm: c.idle, thr: 0, load: 0, boost: 0, lim: 0, run: 0, inside: 0 }; // geglättet
+    this.s = { rpm: c.idle, thr: 0, load: 0, boost: 0, lim: 0, run: 0, inside: 0, speed: 0, reverse: 0 }; // geglättet
     this.t = { ...this.s }; // Ziel
     this.port.onmessage = (e) => {
       const d = e.data;
-      if (d.bov) this.blow(d.bov);
-      if (d.pop) this.bangs += d.pop;
+      if (Number.isFinite(d.bov) && d.bov > 0) this.blow(Math.min(1, d.bov));
+      if (Number.isFinite(d.pop) && d.pop > 0) this.bangs = Math.min(8, this.bangs + d.pop);
       if (d.dead) this.dead = true;
-      for (const k in this.t) if (d[k] !== undefined) this.t[k] = d[k];
+      for (const k in this.t) if (Number.isFinite(d[k])) this.t[k] = Math.max(0, Math.min(k === 'rpm' ? c.max * 1.1 : k === 'speed' ? 120 : 1, d[k]));
     };
     this.ph = 0;
     this.n = c.order.length;
@@ -80,6 +80,8 @@ class Motor extends AudioWorkletProcessor {
     this.cut = 0;
     this.seed = 1 + Math.floor(Math.random() * 1e6);
     this.dc = this.dcx = this.tb1 = this.tb2 = this.out3 = 0;
+    this.coast = this.revPh = this.revWob = this.pump = 0;
+    this.final = this.bangEnv = 0;
   }
   rnd() {
     // Schneller Zufall ohne Funktionsaufrufe nach außen
@@ -91,16 +93,27 @@ class Motor extends AudioWorkletProcessor {
     return (x >>> 0) / 4294967296;
   }
   blow(v) {
-    Object.assign(this.f, { on: v, t: 0, ph: 0, env: 1 });
+    this.f.on = v; this.f.t = this.f.ph = 0; this.f.env = 1;
   }
   process(_, outputs) {
     if (this.dead) return false;
-    const out = outputs[0][0], N = out.length, c = this.c, S = this.s, T = this.t, sr = sampleRate, k = 1 - Math.exp(-1 / (sr * 0.018));
+    const out = outputs[0][0], N = out.length, c = this.c, S = this.s, T = this.t, sr = sampleRate, k = 1 - Math.exp(-1 / (sr * 0.018)), ck = 1 - Math.exp(-1 / (sr * 0.045));
     for (let i = 0; i < N; i++) {
-      for (const n in S) S[n] += (T[n] - S[n]) * k;
+      S.rpm += (T.rpm - S.rpm) * k;
+      S.thr += (T.thr - S.thr) * k;
+      S.load += (T.load - S.load) * k;
+      S.boost += (T.boost - S.boost) * k;
+      S.lim += (T.lim - S.lim) * k;
+      S.run += (T.run - S.run) * k;
+      S.inside += (T.inside - S.inside) * k;
+      S.speed += (T.speed - S.speed) * k;
+      S.reverse += (T.reverse - S.reverse) * k;
+      // Rund 100 ms zwischen Verbrennung und Pumpen, auch bei hoher Bremslast.
+      this.coast += ((T.thr < 0.045 && S.rpm > c.idle * 1.25 ? 1 : 0) - this.coast) * ck;
       const on = S.run;
       if (on < 0.002 && T.run === 0) {
-        out[i] = 0;
+        this.final *= 0.98;
+        out[i] = this.final;
         continue;
       }
       // Leerlauf: die Drehzahl schwankt leicht, scharfe Nocken laufen unrund
@@ -122,18 +135,19 @@ class Motor extends AudioWorkletProcessor {
         if (this.cut > 0.085) (this.cut = 0), (this.bangs += this.rnd() < 0.75 ? 1 : 0);
       } else this.cut = 0;
       const dead = S.lim > 0.5 && this.cut > 0.035;
-      for (const z of this.cyl) {
+      for (let j = 0; j < this.cyl.length; j++) {
+        const z = this.cyl[j];
         let x = this.ph - z.at;
         if (x < 0) x += 1;
         if (x < z.x) {
           // Neues Arbeitsspiel: keine Verbrennung gleicht der anderen, im Leerlauf setzt auch mal eine fast aus
-          const miss = low > 0.3 && this.rnd() < c.miss ? 0.12 : 1, over = S.thr < 0.05 && r > 0.25 && this.rnd() < 0.3 ? 0.25 : 1;
-          z.amp = dead ? 0.06 : miss * over * (1 + (this.rnd() - 0.5) * (c.rough + low * c.lope * 0.7));
+          const miss = low > 0.3 && this.rnd() < c.miss ? 0.12 : 1;
+          z.amp = dead ? 0.06 : miss * (1 + (this.rnd() - 0.5) * (c.rough + low * c.lope * 0.7));
         }
         z.x = x;
         if (x < c.open) {
           const a = x / rise, p = a * Math.exp(1 - a), h = Math.sin((Math.PI * x) / c.open), flow = p * hard + 0.2 * h * h * (0.4 + 0.6 * r);
-          this.banks[z.bank].d.add(z.gain * z.amp * (flow + flow * turb * c.rasp * (0.25 + 0.75 * S.load)), z.del);
+          this.banks[z.bank].d.add(z.gain * z.amp * (1 - this.coast) * (flow + flow * turb * c.rasp * (0.25 + 0.75 * S.load)), z.del);
         }
         // Ansaugtakt eine halbe Umdrehung versetzt
         let y = x - 0.5;
@@ -146,11 +160,12 @@ class Motor extends AudioWorkletProcessor {
         this.bang = 1 + this.rnd() * 1.4;
         this.bangNext = sr * (0.035 + this.rnd() * 0.08);
       }
+      this.bangEnv += (this.bang - this.bangEnv) * (1 - Math.exp(-1 / (sr * 0.002)));
       let ex = 0;
       for (let b = 0; b < (c.bank ? 2 : 1); b++) {
         const K = this.banks[b];
         let m = K.d.take() * 1.1;
-        if (this.bang > 0.001) m += this.bang * (0.5 + turb * 0.9) * 1.5;
+        if (this.bangEnv > 0.001) m += this.bangEnv * (0.5 + turb * 0.9) * 1.5;
         // Rohr: am offenen Ende kommt der Stoß umgekehrt und dumpfer zurück
         const back = K.pipe.get((c.pipe + b * 0.35) * 0.001 * sr);
         K.lp += (back - K.lp) * 0.42;
@@ -170,9 +185,8 @@ class Motor extends AudioWorkletProcessor {
       this.bang *= 0.9975;
       const body = this.growl.run(ex, c.body * (1 + r * 0.35), 0.55);
       let v = ex * 0.85 + body * c.growl;
-      // Ohne Last ist der Druck viel kleiner; das Ohr empfindet den Unterschied geringer, also anheben
-      v *= 1 + (1 - S.load) * (2.4 + 6 * (1 - r));
-      v = Math.tanh(v * (1.1 + S.load * c.drive)) * 0.75;
+      // Leerlauf bleibt leise; keine Aufholverstärkung bei geschlossener Drossel.
+      v = Math.tanh(v * (2.4 + S.load * c.drive)) * (0.25 + 0.5 * S.load);
       // Verzerrung nur bis etwa 5 kHz, darüber bleibt es weich
       this.out3 += (v - this.out3) * 0.48;
       v = this.out3;
@@ -181,6 +195,14 @@ class Motor extends AudioWorkletProcessor {
       v += air * c.intake * (0.5 + r) * (1 + S.inside * 0.8);
       // Ventiltrieb und Einspritzung hört man vor allem im Stand
       v += this.tick.run(valve * noise, 3800, 0.7) * c.valve * (0.25 + 0.75 * low);
+      // Verdichtung ohne Zündung: Zündordnung, dumpfe Pulse und unruhiges Blubbern.
+      const fire = this.ph * TAU * this.n;
+      const pumping = Math.sin(fire + 0.18 * Math.sin(this.ph * TAU * 2)) + 0.38 * Math.sin(2 * fire + 0.6) + turb * 0.55;
+      this.pump += (pumping - this.pump) * Math.min(0.8, (450 + r * 900) * TAU / sr);
+      v += this.pump * this.coast * (0.045 + 0.28 * r) * (c.coastLevel ?? 0.22);
+      if (this.coast > 0.8 && this.rnd() < r * 0.65 / sr) this.bangs = Math.max(this.bangs, 1);
+      // V12: sechste Kurbelwellenordnung mit versetzten Bankanteilen.
+      if (c.type === 'v12') v += (1 - this.coast) * (0.02 + S.load * 0.13) * (Math.sin(fire + 0.12 * Math.sin(this.ph * TAU)) + r * 0.5 * Math.sin(fire * 2 + 0.7) + r * 0.28 * Math.sin(fire * 3 + 1.3));
       if (c.turbo) {
         // Verdichter: zwei eng stehende Pfeiftöne, darunter Rauschen der Luft
         const w = S.boost, hz = 1900 + w * c.whistle;
@@ -210,10 +232,15 @@ class Motor extends AudioWorkletProcessor {
           if (F.t > 1.5) F.on = 0;
         }
       }
-      // Gleichanteil weg
+      // Gerade Verzahnung: Zahneingriff folgt der Fahrgeschwindigkeit.
+      this.revWob = (this.revWob + 4.7 / sr) % 1;
+      this.revPh = (this.revPh + S.speed * 55 * (1 + 0.003 * Math.sin(this.revWob * TAU)) / sr) % 1;
+      v += S.reverse * Math.min(1, S.speed * S.speed / 4) * (0.024 + 0.065 * S.thr) * (Math.sin(this.revPh * TAU) + 0.35 * Math.sin(this.revPh * TAU * 2) + 0.16 * Math.sin(this.revPh * TAU * 3));
+      // Gleichanteil weg, weiche Spitzenbegrenzung.
       this.dc = v - this.dcx + 0.9965 * this.dc;
       this.dcx = v;
-      out[i] = this.dc * on * c.level;
+      this.final += (0.98 * Math.tanh(this.dc * on * c.level / 0.98) - this.final) * 0.32;
+      out[i] = this.final;
     }
     return true;
   }
@@ -223,41 +250,52 @@ registerProcessor("motor", Motor);
 class Reifen extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.s = { squeal: 0, scrub: 0, pitch: 1, harsh: 0 };
+    this.s = { squeal: 0, scrub: 0, pitch: 1, harsh: 0, slip: 0, slide: 0, speed: 0, brake: 0, lock: 0 };
     this.t = { ...this.s };
     this.port.onmessage = (e) => {
       if (e.data.dead) this.dead = true;
-      Object.assign(this.t, e.data);
+      for (const n in this.t) if (Number.isFinite(e.data[n])) this.t[n] = Math.max(0, Math.min(n === 'speed' ? 120 : n === 'slide' ? 25 : n === 'pitch' ? 2 : 1, e.data[n]));
     };
-    this.v = [1, 1.127, 0.79].map((k, i) => ({ k, ph: i / 3, wob: 0, fast: 0, amp: 0, f: [new Svf(), new Svf(), new Svf()] }));
-    this.n1 = new Svf();
-    this.n2 = new Svf();
     this.lump = 0;
+    this.ph = this.lockPh = this.brakePh = this.wob = this.low = this.high = 0;
   }
   process(_, outputs) {
     if (this.dead) return false;
     const out = outputs[0][0], S = this.s, T = this.t, sr = sampleRate, k = 1 - Math.exp(-1 / (sr * 0.045));
-    if (S.squeal + S.scrub + T.squeal + T.scrub < 0.002) return out.fill(0), true;
     for (let i = 0; i < out.length; i++) {
-      for (const n in S) S[n] += (T[n] - S[n]) * k;
+      S.squeal += (T.squeal - S.squeal) * k;
+      S.scrub += (T.scrub - S.scrub) * k;
+      S.pitch += (T.pitch - S.pitch) * k;
+      S.harsh += (T.harsh - S.harsh) * k;
+      S.slip += (T.slip - S.slip) * k;
+      S.slide += (T.slide - S.slide) * k;
+      S.speed += (T.speed - S.speed) * k;
+      S.brake += (T.brake - S.brake) * k;
+      S.lock += (T.lock - S.lock) * k;
       const noise = Math.random() * 2 - 1;
       this.lump += (noise - this.lump) * 0.0011;
-      let v = 0;
-      for (const o of this.v) {
-        // Tonhöhe wandert langsam und zittert schnell, so klingt es nach Gummi statt nach Pfeife
-        o.wob += (Math.random() - 0.5) * 0.0042 - o.wob * 0.00011;
-        o.fast += (noise - o.fast) * 0.05;
-        o.amp += (Math.random() - 0.5) * 0.011 - o.amp * 0.0005;
-        const hz = 690 * o.k * S.pitch * (1 + o.wob * 0.7 + o.fast * (0.22 + S.harsh * 0.5));
-        o.ph += hz / sr;
-        if (o.ph >= 1) o.ph -= 1;
-        // Haften (langsam hoch), Losreißen (schnell zurück)
-        const p = o.ph, saw = p < 0.82 ? p / 0.41 - 1 : 1 - (p - 0.82) / 0.09, e = Math.max(0, 1 + o.amp * 2.2) * (1 + noise * 0.6);
-        const x = saw * e;
-        v += o.f[0].run(x, hz, 0.5) * 0.3 + o.f[1].run(x, 1850 * S.pitch, 0.22) * 0.75 + o.f[2].run(x, 3100, 0.35) * 0.5;
-      }
-      const rub = this.n1.run(noise, 900 + S.harsh * 500, 0.9) * (0.75 + this.lump * 14) + this.n2.run(noise, 210, 0.8) * 1.6;
-      out[i] = Math.tanh(v * 0.5 * S.squeal) * 0.5 + rub * S.scrub * 0.3;
+      // Schlupf bestimmt Ton und Rauheit, Tempo nur die Bewegung am Boden.
+      const slip = Math.min(1, Math.max(S.slip, S.slide / 25, S.squeal));
+      const moving = Math.min(1, S.speed / 2 + S.squeal);
+      const hz = 300 + 540 * slip + 80 * S.harsh + Math.min(50, S.speed);
+      this.wob = (this.wob + (5 + slip * 8) / sr) % 1;
+      this.ph = (this.ph + hz * (1 + 0.018 * Math.sin(this.wob * TAU) + this.lump * slip * 2) / sr) % 1;
+      this.low += (noise - this.low) * 0.035;
+      this.high += (noise - this.high) * (0.06 + slip * 0.45);
+      const p = this.ph * TAU;
+      const chirp = 0.55 + 0.45 * Math.sin(this.wob * TAU);
+      const tone = Math.sin(p) + slip * 0.55 * Math.sin(p * 2 + 0.4) + slip * slip * 0.35 * Math.sin(p * 3);
+      let v = moving * (tone * slip * (0.025 + slip * 0.23) * (chirp * (1 - slip) + slip) + this.high * slip * slip * 0.8 + this.low * S.scrub * 0.1);
+      // Beläge schaben tief; kurz vor Stillstand singen sie dezent.
+      const motion = Math.min(1, S.speed / 0.7);
+      v += this.low * S.brake * Math.min(1, S.speed / 8) * 0.22;
+      const squeak = Math.max(0, (S.brake - 0.35) / 0.65) * Math.max(0, 1 - S.speed / 12) * motion;
+      this.brakePh = (this.brakePh + (1750 + 650 * S.brake + 25 * Math.sin(this.wob * TAU)) / sr) % 1;
+      v += Math.sin(this.brakePh * TAU) * squeak * 0.028;
+      // Blockierte Räder: schmaler und höher als seitliches Rutschen.
+      this.lockPh = (this.lockPh + (1000 + 180 * Math.min(1, S.speed / 30) + 22 * Math.sin(this.wob * TAU)) / sr) % 1;
+      v += S.lock * motion * (0.32 * Math.sin(this.lockPh * TAU) + 0.12 * this.high);
+      out[i] = 0.98 * Math.tanh(v / 0.98);
     }
     return true;
   }

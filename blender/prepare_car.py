@@ -4,6 +4,8 @@ Aufruf: blender -b --factory-startup --python blender/prepare_car.py -- <auto-id
 Ergebnis je Auto: <id>.glb (Garage, eigenes Auto), <id>_low.glb (Gegner, schwache Rechner), <id>.json (Maße, Drehpunkte).
 Knoten: body, door_l, door_r, hood, trunk, steer, wheel_f, wheel_r, brake_f, brake_r, je nach Auto plate, exhaust, dice_a, dice_b.
 Dazu wheels/<id>.glb: ein Rad allein, für den Felgentausch.
+Anbauteile aus der Quelle (splitParts mit kit_…) landen in <id>_kit.glb, daraus baut <id>_parts.py den Teilesatz.
+Die leichte Fassung hat dieselbe Form wie die volle: es fehlt nur, was man von außen und vom Fahrersitz nie sieht.
 Räder sind das linke Rad um den Nabenmittelpunkt, gerade gestellt: Drehachse = x. Der Sturz des Modells steht als camber in der json.
 Materialien mit bekannter Rolle (paint, glass, rim …) bekommen ihr Aussehen erst im Spiel, der Rest behält seine Texturen.
 Maße in cars.json beziehen sich auf ein auf 4.45 m Länge normiertes Auto: f = nach vorn, l = nach links, z = nach oben."""
@@ -21,16 +23,38 @@ rx = lambda k: re.compile(cfg[k]) if cfg.get(k) else None
 tag = lambda o, m: o.name + "|" + (m.name if m else "-")
 
 drop = rx("drop")
+def thin(o, ratio):
+    """Ausdünnen ohne Löcher: erst die an Nähten doppelten Punkte verschweißen, sonst reißt das Netz dort auf."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    if not bm.verts:
+        return bm.free()
+    box = [(min(v.co[i] for v in bm.verts), max(v.co[i] for v in bm.verts)) for i in range(3)]
+    big = max(b - a for a, b in box)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=big * 2e-5)
+    bm.to_mesh(o.data)
+    bm.free()
+    if o.data.has_custom_normals:
+        with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    d = o.modifiers.new("thin", "DECIMATE")
+    d.ratio = ratio
+    d.use_collapse_triangulate = True
+    bpy.context.view_layer.objects.active = o
+    with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o], selected_editable_objects=[o]):
+        bpy.ops.object.modifier_apply(modifier="thin")
+        # Beim Ausdünnen schießt selten ein Punkt weit hinaus: zurück in den ursprünglichen Umfang
+        for v in o.data.vertices:
+            v.co = [min(b, max(a, c)) for c, (a, b) in zip(v.co, box)]
+        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(38))
 # Sehr feine Netze ausdünnen: cars.json "thin" = {Muster: Anteil}
-for pat, f in cfg.get("thin", {}).items():
-    for o in objs:
+for o in objs:
+    for pat, f in cfg.get("thin", {}).items():
         if re.search(pat, tag(o, o.data.materials[0] if o.data.materials else None)):
-            d = o.modifiers.new("thin", "DECIMATE")
-            d.ratio = f
-            d.use_collapse_triangulate = True
-            bpy.context.view_layer.objects.active = o
-            with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
-                bpy.ops.object.modifier_apply(modifier="thin")
+            if o.data.users > 1:
+                o.data = o.data.copy()
+            thin(o, f)
+            break
 # Echtes Glas mit Lichtbrechung kostet im Browser ein zweites Bild der Szene: weglassen
 for m in bpy.data.materials:
     for n in list(m.node_tree.nodes) if m.node_tree else []:
@@ -89,6 +113,12 @@ def role(m, o):
                 break
             if r not in made:
                 made[r] = bpy.data.materials.new(r)
+            return made[r]
+    for p, r in cfg.get("rename", []):
+        if m and re.search(p, n):
+            if r not in made:
+                made[r] = m.copy()
+                made[r].name = r
             return made[r]
     if m and not m.name.startswith("k_"):
         m.name = "k_" + m.name
@@ -149,7 +179,8 @@ def place(n, b):
         if cfg.get("caliperByOffset") and off > 0.1:
             return "brake_" + ax_
         return "wheel_" + ax_
-    if steerR and steerR.search(n):
+    q = cfg.get("steerBox")
+    if steerR and steerR.search(n) or q and inside(b, q) and b[2] >= q[4] and b[3] <= q[5]:
         return "steer"
     if bodyR and bodyR.search(n):
         return "body"
@@ -248,6 +279,22 @@ def axle(o, names=None):
     val, vec = np.linalg.eigh(((q - m) * w[:, None]).T @ (q - m) / w.sum())
     ax = vec[:, 0]
     pts = np.array([me.vertices[i].co for p in ps for i in p.vertices])
+    if names:
+        # Reifen sind Drehkörper: alle Flächennormalen schneiden die Drehachse. Das trifft die Achse auf Hundertstelgrad,
+        # auch wenn das Rad im Modell eingeschlagen steht (Schwerpunkte allein lagen bis zu 1 Grad daneben: das Rad eierte).
+        nrm = np.array([p.normal for p in ps]); r0 = q - m; ok_ = np.ones(len(ps), bool)
+        for _ in range(4):
+            M = np.concatenate([np.cross(r0, nrm), nrm], 1) * np.sqrt(w)[:, None]
+            A = M[ok_].T @ M[ok_]
+            # kleinster Fehler bei |Richtung| = 1
+            X, Y, Z = A[:3, :3], A[:3, 3:], A[3:, 3:]
+            Zi = np.linalg.pinv(Z)
+            ev, eV = np.linalg.eigh(X - Y @ Zi @ Y.T)
+            a_ = eV[:, 0]; mo = -Zi @ Y.T @ a_
+            res = np.abs(np.cross(r0, nrm) @ a_ + nrm @ mo)
+            ok_ = res < max(1e-5, 3 * np.median(res[ok_]))
+        if abs(a_ @ ax) > 0.97:
+            ax = a_ * np.sign(a_ @ ax)
     e = np.cross(ax, [0, 0, 1.0]); e /= np.linalg.norm(e)
     g = np.cross(ax, e)
     a, b, d = pts @ e, pts @ g, pts @ ax
@@ -340,9 +387,12 @@ for img in bpy.data.images:
         f = 1024 / max(img.size)
         img.scale(max(1, int(img.size[0] * f)), max(1, int(img.size[1] * f)))
 
+kit = [at for at in final if at.startswith("kit_")]
+if cfg.get("pipes"):
+    info["pipes"] = [[round(v * s, 3) for v in p] for p in cfg["pipes"]]
 def export(name, q, only=None):
     for o in sc.objects:
-        o.select_set(only is None or o == only)
+        o.select_set(o in only if only else not o.name.startswith("kit_"))
     bpy.ops.export_scene.gltf(filepath=os.path.join(out, name), export_format="GLB", use_selection=True, export_yup=True, export_apply=True, export_animations=False,
                               export_image_format="WEBP", export_image_quality=82, export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
                               export_draco_position_quantization=q, export_draco_normal_quantization=10, export_draco_texcoord_quantization=12)
@@ -350,20 +400,160 @@ export(cid + ".glb", 15)
 # Ein Rad einzeln, damit jede Felge auf jedes Auto passt
 rad = final.get("wheel_r") or final["wheel_f"]
 os.makedirs(os.path.join(out, "wheels"), exist_ok=True)
-export("wheels/" + cid + ".glb", 14, rad)
-low = cfg.get("low", 45000)
-ratio = min(1, low / info["tris"])
-for at, o in final.items():
-    n = sum(len(p.vertices) - 2 for p in o.data.polygons)
-    if n < 600:
-        continue
-    d = o.modifiers.new("d", "DECIMATE")
-    d.ratio = min(1, ratio * (1.35 if at in ("body", "hood", "door_l", "door_r") else 0.8))
+export("wheels/" + cid + ".glb", 14, [rad])
+if kit:
+    export(cid + "_kit.glb", 15, [final[k] for k in kit])
+# ---------- Leichte Fassung: gleiche Form, nur Verborgenes fehlt ----------
+from mathutils.bvhtree import BVHTree
+SEE = re.compile("^(glass|lens)$")
+def through(m):
+    if not m or SEE.match(m.name.split(".")[0]):
+        return True
+    b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m.node_tree else None
+    return bool(b and (b.inputs["Alpha"].links or b.inputs["Alpha"].default_value < 0.95))
+def solid(l, all_=False):
+    v, f = [], []
+    for o in l:
+        n = len(v)
+        v += [o.matrix_world @ x.co for x in o.data.vertices]
+        clear = [not all_ and through(m) for m in o.data.materials] or [False]
+        f += [[n + i for i in p.vertices] for p in o.data.polygons if not clear[p.material_index]]
+    return BVHTree.FromPolygons(v, f)
+bpy.context.view_layer.update()
+DIRS = []
+for i in range(90):
+    z = 1 - (i + 0.5) / 90 * 1.3  # auch leicht von unten
+    r_, t_ = math.sqrt(max(0, 1 - z * z)), i * 2.399963
+    DIRS.append(Vector((math.cos(t_) * r_, math.sin(t_) * r_, z)))
+EYE = [Vector((sd * 0.35, 0.4, z)) for sd in (-1, 1) for z in (1.0, 1.08)]
+def cull(o, tree, eyes):
+    me = o.data
+    key, at, seen = {}, [], set()
+    for v in me.vertices:
+        at.append(key.setdefault(tuple(round(c, 4) for c in v.co), len(key)))
+    last = 0
+    for p in me.polygons:
+        c = o.matrix_world @ p.center
+        spots = [c] if p.area < 0.002 else [c] + [c.lerp(o.matrix_world @ me.vertices[i].co, 0.85) for i in p.vertices]
+        hit = False
+        for q in spots:
+            for k in range(len(DIRS)):
+                d = DIRS[(k + last) % len(DIRS)]
+                if tree.ray_cast(q + d * 0.0025, d)[0] is None:
+                    last, hit = (k + last) % len(DIRS), True
+                    break
+            if not hit and eyes and c.z > 0.4:
+                for e in EYE:
+                    d = e - q
+                    n = d.length
+                    if n < 1.9 and tree.ray_cast(q + d / n * 0.0025, d / n, n - 0.02)[0] is None:
+                        hit = True
+                        break
+            if hit:
+                break
+        if hit:
+            seen.add(p.index)
+    # Eine Reihe Nachbarn mitnehmen, damit nirgends ein Spalt bleibt
+    for _ in range(1):
+        pts = {at[i] for p in me.polygons if p.index in seen for i in p.vertices}
+        seen |= {p.index for p in me.polygons if any(at[i] in pts for i in p.vertices)}
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in seen], context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+count = lambda l: sum(len(p.vertices) - 2 for o in l for p in o.data.polygons)
+shell = [o for at, o in final.items() if at[:5] not in ("wheel", "brake") and not at.startswith("kit_")]
+disks = [o for at, o in final.items() if at[:5] in ("wheel", "brake")]
+for o in shell + disks:
+    o.data = o.data.copy()
+T = solid(shell)
+for o in shell:
+    cull(o, T, True)
+for o in disks:
+    cull(o, solid([o]), False)
+# Kleinkram (Motor, Sitze, Gitter) wird bei Bedarf gröber. Blech nur, wenn es weit feiner ist, als man je sieht.
+def split(o):
+    """Material für Material einzeln, damit jedes sein eigenes Maß bekommt"""
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    if len(o.data.materials) > 1:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.separate(type="MATERIAL")
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return list(bpy.context.selected_objects)
+full, seen_ = info["tris"], count(shell + disks)
+rest = cfg.get("low", 60000)
+bits = {at: split(o) for at, o in final.items() if not at.startswith("kit_")}
+skin = lambda o: o.data.materials and o.data.materials[0] and re.match("(paint|glass|lens|tyre|bonnet|lamp)", o.data.materials[0].name)
+small = [o for l in bits.values() for o in l if not skin(o)]
+sheet = [o for l in bits.values() for o in l if o.data.materials and o.data.materials[0] and re.match("(paint|bonnet)", o.data.materials[0].name)]
+many = count(sheet)
+if many > 90000:
+    for o in sheet:
+        if count([o]) > 3000:
+            thin(o, max(0.4, 90000 / many))
+f_ = rest / max(1, count(small))
+if f_ < 1:
+    for o in small:
+        if count([o]) > 1500:
+            thin(o, max(0.12, f_))
+for at, l in bits.items():
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in l:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = l[0]
+    if len(l) > 1:
+        bpy.ops.object.join()
+    final[at] = bpy.context.view_layer.objects.active
+    final[at].name = at
+rad = final.get("wheel_r") or final["wheel_f"]
+print("LEICHT", cid, "voll", full, "sichtbar", seen_, "fertig", count([o for at, o in final.items() if not at.startswith("kit_")]))
 for img in bpy.data.images:
-    if max(img.size) > 256 and img.size[0]:
-        f = 256 / max(img.size)
+    if max(img.size) > 512 and img.size[0]:
+        f = 512 / max(img.size)
         img.scale(max(1, int(img.size[0] * f)), max(1, int(img.size[1] * f)))
 export(cid + "_low.glb", 13)
-export("wheels/" + cid + "_low.glb", 13, rad)
+export("wheels/" + cid + "_low.glb", 13, [rad])
 json.dump(info, open(os.path.join(out, cid + ".json"), "w"), indent=1)
 print("OK", cid, info["tris"], json.dumps(info["wheels"]), sorted(final), "Materialien:", sorted({m.name for o in final.values() for m in o.data.materials if m}))
+
+# ---------- Fernfassung für andere Autos in einiger Entfernung: kein Innenraum, wenige Flächen ----------
+bpy.context.view_layer.update()
+shell = [o for at, o in final.items() if at[:5] not in ("wheel", "brake") and not at.startswith("kit_")]
+T = solid(shell, True)
+for o in shell:
+    cull(o, T, False)
+bits = {at: split(o) for at, o in final.items() if not at.startswith("kit_")}
+for at, l in bits.items():
+    goal, n = {"whe": 2200, "bra": 150}.get(at[:3], 0), count(l)
+    for o in l:
+        hull = bool(o.data.materials and o.data.materials[0] and re.match("(paint|bonnet)", o.data.materials[0].name))
+        if goal:
+            f_ = goal / max(1, n)
+        else:
+            big = max(1, count([q for at_, l_ in bits.items() if at_[:3] not in ("whe", "bra") for q in l_ if bool(q.data.materials and q.data.materials[0] and re.match("(paint|bonnet)", q.data.materials[0].name)) == hull]))
+            f_ = (13000 if hull else 6000) / big
+        if f_ < 1 and count([o]) > 60:
+            thin(o, max(0.015, f_))
+for at, l in bits.items():
+    l = [o for o in l if len(o.data.polygons)]
+    if not l:
+        continue
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in l:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = l[0]
+    if len(l) > 1:
+        bpy.ops.object.join()
+    final[at] = bpy.context.view_layer.objects.active
+    final[at].name = at
+for img in bpy.data.images:
+    if max(img.size) > 128 and img.size[0]:
+        q = 128 / max(img.size)
+        img.scale(max(1, int(img.size[0] * q)), max(1, int(img.size[1] * q)))
+export(cid + "_far.glb", 12)
+print("FERN", cid, count([o for at, o in final.items() if not at.startswith("kit_")]))

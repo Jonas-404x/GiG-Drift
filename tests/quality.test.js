@@ -56,7 +56,7 @@ test("Presets bleiben im Pausenmenü sichtbar und setzen die Auflösung zurück"
   const {TABS,readOpt,selectQuality}=await import("../public/js/options.js");
   const preset=TABS.grafik[1].find(([k])=>k==="quality");
   assert.ok(!preset.includes("menu"));
-  assert.deepEqual(preset[3].map(([v])=>v),["auto","0","1","2"]);
+  assert.deepEqual(preset[3].map(([v])=>v),["auto","potato","0","1","2"]);
   const opt=readOpt({quality:1,res:.5});
   assert.equal(opt.quality,"1");
   for(const [key] of preset[3]){

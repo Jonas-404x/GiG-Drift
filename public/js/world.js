@@ -3,7 +3,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildYard } from "./yard.js";
+import { cheapen } from "./cheap.js";
 import { buildTown, cityHeight } from "./city.js";
+import { MOODS, lookAt } from "./sky.js";
+export { MOODS, lookAt };
 
 const TAU = Math.PI * 2;
 export function rng(seed) {
@@ -34,15 +37,10 @@ function noise(g, w, h, n, a, rand) {
   }
 }
 
-export const MOODS = {
-  city: { fog: 0x161029, density: 0.0034, top: "#05040d", mid: "#1b1440", low: "#7a2c64", glow: "#ff6a8a", sun: 0x9db4ff, sunI: 1.1, hemi: [0x5a5fa8, 0x1a1420, 1.15], ground: 0x17151c, exposure: 1.05, envI: 0.85 },
-  mountain: { fog: 0x6f5a7e, density: 0.0021, top: "#22305f", mid: "#8a6a9c", low: "#f7a878", glow: "#ffd9a0", sun: 0xffc59a, sunI: 2.6, hemi: [0x98a3d8, 0x3a3b2c, 1.5], ground: 0x3c4a2e, exposure: 1.0, envI: 0.75 },
-  dusk: { fog: 0xa08a96, density: 0.0012, top: "#1d2f63", mid: "#6a6ea6", low: "#f3a67c", glow: "#ffd79a", sun: 0xffb47c, sunI: 3, hemi: [0xb4c0ea, 0x5a4a44, 1.7], ground: 0x55565a, exposure: 1.0, envI: 0.85 },
-};
-
 /* ---------- Himmel: Verlauf, Sterne, Mond/Sonne, dazu dieselbe Szene als Spiegelumgebung ---------- */
-export function skyTexture(mood) {
-  const M = MOODS[mood], R = rng(11);
+/* M = Stimmung der Strecke oder eine Tageszeit aus lookAt() */
+export function skyTexture(M) {
+  const R = rng(11), mood = M.night > 0.5 ? "city" : "", free = !M.plain;
   return canvasTex(2048, 1024, (g, w, h) => {
     const s = g.createLinearGradient(0, 0, 0, h * 0.56);
     s.addColorStop(0, M.top);
@@ -51,17 +49,19 @@ export function skyTexture(mood) {
     s.addColorStop(1, M.glow);
     g.fillStyle = s;
     g.fillRect(0, 0, w, h);
-    if (mood === "city") {
+    if (M.night > 0.3) {
+      g.globalAlpha = free ? (M.night - 0.3) / 0.7 : 1;
       for (let i = 0; i < 900; i++) {
         const y = Math.pow(R(), 1.4) * h * 0.42;
         g.fillStyle = `rgba(220,225,255,${R() * 0.75 * (1 - y / (h * 0.45))})`;
         g.fillRect(R() * w, y, R() > 0.95 ? 2 : 1, 1);
       }
+      g.globalAlpha = 1;
     }
     // Wolkenbänder
     for (let i = 0; i < 70; i++) {
       const y = h * (mood === "city" ? 0.3 + R() * 0.19 : 0.16 + R() * 0.32), x = R() * w, rw = 120 + R() * 360, rh = 5 + R() * 18;
-      const c = mood === "city" ? "150,70,140" : R() > 0.5 ? "255,190,160" : "120,90,150";
+      const c = free ? new THREE.Color(M.cloud).toArray().map((v) => Math.round(Math.sqrt(v) * 255)).join() : mood === "city" ? "150,70,140" : R() > 0.5 ? "255,190,160" : "120,90,150";
       const a = 0.05 + R() * 0.10;
       for (const ox of [-w, 0, w]) {
         const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
@@ -75,7 +75,8 @@ export function skyTexture(mood) {
         g.restore();
       }
     }
-    const mx = w * 0.66, my = h * (mood === "city" ? 0.25 : 0.425), halo = g.createRadialGradient(mx, my, 4, mx, my, mood === "city" ? 130 : 330);
+    // Scheibe dort, wo auch das Licht herkommt
+    const [dx, dy, dz] = M.dir, u = Math.atan2(dz, -dx) / TAU, mx = free ? w * (u < 0 ? u + 1 : u) : w * 0.66, my = free ? h * Math.max(0.06, Math.acos(dy) / Math.PI) : h * (mood === "city" ? 0.25 : 0.425), halo = g.createRadialGradient(mx, my, 4, mx, my, mood === "city" ? 130 : 330);
     halo.addColorStop(0, mood === "city" ? "rgba(215,222,255,.6)" : "rgba(255,225,170,.95)");
     halo.addColorStop(1, "rgba(255,200,160,0)");
     g.fillStyle = halo;
@@ -90,12 +91,13 @@ export function skyTexture(mood) {
 }
 /* Spiegelumgebung fürs Autolack: Himmel plus helle Leuchtbänder, damit Formen Glanzlinien bekommen */
 export function makeEnv(renderer, mood, studio = false) {
-  return bakeReflections(renderer,mood,studio,false).background.texture;
+  return bakeReflections(renderer,lookAt(mood),studio,false).background.texture;
 }
-export function makeRaceEnv(renderer,mood,quality) {
-  return bakeReflections(renderer,mood,false,quality>0);
+export function makeRaceEnv(renderer,look,quality) {
+  return bakeReflections(renderer,look,false,quality>0);
 }
-function bakeReflections(renderer,mood,studio,cars) {
+function bakeReflections(renderer,M,studio,cars) {
+  const mood = M.night > 0.5 ? "city" : "day";
   const s = new THREE.Scene(), pm = new THREE.PMREMGenerator(renderer);
   const add = (geo, color, k, p, look = true) => {
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), side: THREE.DoubleSide }));
@@ -106,7 +108,7 @@ function bakeReflections(renderer,mood,studio,cars) {
   let sky;
   if (studio) s.background = new THREE.Color(0x0b0b10);
   else {
-    sky = skyTexture(mood);
+    sky = skyTexture(M);
     sky.mapping = THREE.EquirectangularReflectionMapping;
     s.background = sky;
     s.backgroundIntensity = mood === "city" ? 1.5 : 1.0;
@@ -118,7 +120,7 @@ function bakeReflections(renderer,mood,studio,cars) {
     add(new THREE.PlaneGeometry(9, 2.2), 0xffb36a, studio ? 1.3 : 4, [2, 3.5, 14]);
     add(new THREE.PlaneGeometry(9, 2.2), 0xc7d4ff, 3, [-2, 3.5, -14]);
   } else add(new THREE.SphereGeometry(1.5, 12, 8), 0xffd9a0, 30, [9, 3.2, 10], false);
-  add(new THREE.CircleGeometry(40, 24).rotateX(Math.PI / 2), studio ? 0x0c0c10 : MOODS[mood].ground, studio ? 1 : 0.8, [0, -1.2, 0], false);
+  add(new THREE.CircleGeometry(40, 24).rotateX(Math.PI / 2), studio ? 0x0c0c10 : M.ground, studio ? 1 : 0.8, [0, -1.2, 0], false);
   // Zwei vorgefilterte Spiegelbilder aus demselben Himmel. Die Konturlichter
   // erscheinen nur im Lack, Glas und Metall, nie auf der Strecke selbst.
   const background = pm.fromScene(s, 0.015);
@@ -311,20 +313,22 @@ export function signAtlas() {
     });
   });
 }
-function facade(seed, warm) {
+function facade(seed, warm, day = false) {
   const R = rng(seed);
   return canvasTex(512, 1024, (g, W, H) => {
     g.scale(2, 2);
     const w = W / 2, h = H / 2;
-    g.fillStyle = "#14121c";
+    g.fillStyle = day ? ["#a39a90", "#8d939b", "#b0a596", "#9a8d86"][seed % 4] : "#14121c";
     g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 64) (g.fillStyle = "#1b1824"), g.fillRect(x, 0, 4, h);
+    for (let x = 0; x < w; x += 64) (g.fillStyle = day ? "rgba(255,255,255,.16)" : "#1b1824"), g.fillRect(x, 0, 4, h);
     for (let y = 6; y < h; y += 16) {
       const lit = R() < 0.8;
       for (let x = 6; x < w; x += 16) {
         const on = lit && R() < 0.42;
         const l = 30 + R() * R() * 50;
         g.fillStyle = on ? (R() < warm ? `hsl(${28 + R() * 16} 72% ${l}%)` : `hsl(${200 + R() * 30} 42% ${l}%)`) : `hsl(250 18% ${6 + R() * 5}%)`;
+        // Am Tag spiegelt sich in den Scheiben der Himmel
+        if (day) g.fillStyle = `hsl(208 ${18 + l * 0.2}% ${24 + l * 0.35}%)`;
         g.fillRect(x, y, 12, 8);
         if (on && R() < 0.5) {
           // Vorhänge und Sprossen brechen die Kästchen auf
@@ -337,8 +341,10 @@ function facade(seed, warm) {
 }
 
 /* ---------- Welt ---------- */
-export function buildWorld(scene, track, P, q) {
-  const mood = track.def.mood, M = MOODS[mood], city = mood === "city", H = makeHeight(track), R = rng(city ? 77 : 31), W2 = track.width / 2, V = track.verge, root = new THREE.Group(), anim = [];
+// Ohne Spiegelbild des Himmels fehlt Licht von allen Seiten: das gleicht ein stärkeres Himmelslicht aus
+const POTATO_SKY = 1.75;
+export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
+  const mood = track.def.mood, M = lookAt(mood), city = mood === "city", H = makeHeight(track), R = rng(city ? 77 : 31), W2 = track.width / 2, V = track.verge, root = new THREE.Group(), anim = [];
   scene.add(root);
   const add = (geo, mat, cast = false, recv = true) => {
     const m = new THREE.Mesh(geo, mat);
@@ -380,10 +386,12 @@ export function buildWorld(scene, track, P, q) {
   void clear;
 
   // Himmel
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), new THREE.MeshBasicMaterial({ map: skyTexture(mood), side: THREE.BackSide, fog: false, depthWrite: false }));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), new THREE.MeshBasicMaterial({ map: skyTexture(M), side: THREE.BackSide, fog: false, depthWrite: false }));
   sky.renderOrder = -10;
   sky.frustumCulled = false;
   root.add(sky);
+  // Im Potato-Modus endet die Sicht viel früher, der Himmel muss mit hinein
+  if (potato) sky.scale.setScalar(0.25);
   anim.push((t, cam) => sky.position.set(cam.position.x, 0, cam.position.z));
   scene.fog = new THREE.FogExp2(M.fog, M.density);
 
@@ -391,7 +399,7 @@ export function buildWorld(scene, track, P, q) {
   const hemi = new THREE.HemisphereLight(...M.hemi);
   root.add(hemi);
   const sun = new THREE.DirectionalLight(M.sun, M.sunI);
-  const sunDir = new THREE.Vector3(city ? -0.45 : 0.62, city ? 0.9 : 0.42, city ? 0.35 : 0.66).normalize();
+  const sunDir = new THREE.Vector3(...M.dir).normalize();
   if (q > 0) {
     sun.castShadow = true;
     sun.shadow.mapSize.set(q > 1 ? 2048 : 1024, q > 1 ? 2048 : 1024);
@@ -695,10 +703,10 @@ export function buildWorld(scene, track, P, q) {
 
   /* Bausteine für Stadt und Hafenplatz */
   function towers(all) {
-    const tex = [facade(3, 0.75), facade(8, 0.35), facade(15, 0.6)], roofs = all.filter((b, i) => i % 4 === 0).map((b) => [b.x, b.h, b.z]);
+    const LOOKS = [[3, 0.75], [8, 0.35], [15, 0.6]], tex = LOOKS.map((l) => facade(...l)), roofs = all.filter((b, i) => i % 4 === 0).map((b) => [b.x, b.h, b.z]);
     tex.forEach((_, i) => {
       const list = all.filter((b, k) => k % 3 === i);
-      const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), wall = new THREE.MeshStandardMaterial({ map: tex[i], emissiveMap: tex[i], emissive: 0xffffff, emissiveIntensity: 1.15, roughness: 0.6 }), top = std(0x16141d);
+      const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), wall = new THREE.MeshStandardMaterial({ map: tex[i], emissiveMap: tex[i], emissive: 0xffffff, emissiveIntensity: 1.15, roughness: 0.6, userData: { wall: () => facade(...LOOKS[i], true) } }), top = std(0x16141d);
       // Fenster bleiben trotz Skalierung gleich groß
       wall.onBeforeCompile = (s) => {
         s.vertexShader = s.vertexShader.replace("#include <uv_vertex>", `#include <uv_vertex>
@@ -824,6 +832,7 @@ export function buildWorld(scene, track, P, q) {
       gg.setAttribute("color", new THREE.BufferAttribute(cc, 3));
       const m = new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
       m.position.set(x, h / 2 - 40, z);
+      m.material.userData.far = true;
       root.add(m);
     };
     peak(-300, 1180, 760, 480, true);
@@ -855,8 +864,62 @@ export function buildWorld(scene, track, P, q) {
   return finish(road);
 
   function finish(road, cones) {
+    if (potato) {
+      const gone = [];
+      root.traverse((o) => (o.isPointLight || o.isSpotLight || o.isPoints) && gone.push(o));
+      for (const o of gone) (o.removeFromParent(), o.dispose?.());
+      cheapen(root);
+      hemi.intensity = M.hemi[2] * POTATO_SKY;
+      scene.fog.density = Math.max(M.density, 0.0052);
+    }
+    let G = null;
+    /* Alles, was nachts leuchtet, samt Grundwert. Einmal sammeln, danach nur noch umrechnen. */
+    const gather = () => {
+      const seen = new Set(), out = { glow: [], pool: [], bulb: [], far: [], lamp: [] };
+      root.traverse((o) => {
+        if (o.isPointLight || (o.isSpotLight && !o.userData.slot)) if (!o.userData.slot) out.lamp.push([o, o.intensity]);
+        for (const m of [o.material].flat()) {
+          if (!m || m === sky.material || seen.has(m)) continue;
+          seen.add(m);
+          if (m.userData.far) out.far.push([m, m.color.clone()]);
+          else if (m.isMeshBasicMaterial && m.blending === THREE.AdditiveBlending) out.pool.push([m, m.opacity]);
+          else if (m.isMeshBasicMaterial && (m.vertexColors || !m.transparent)) out.glow.push([m, m.color.clone(), m.map || m.vertexColors ? 0.62 : Math.min(1, 0.42 / Math.max(m.color.r, m.color.g, m.color.b))]);
+          else if (m.emissiveMap) out.bulb.push([m, m.emissiveIntensity, m.userData.wall && m.map]);
+        }
+      });
+      return out;
+    };
+    /* Uhrzeit umstellen, auch mitten in der Fahrt. -1 = wie die Strecke gedacht ist */
+    const setTime = (hour) => {
+      G ??= gather();
+      const L = lookAt(mood, hour), on = L.lit;
+      Object.assign(M, L);
+      sky.material.map.dispose();
+      sky.material.map = skyTexture(L);
+      scene.fog.color.set(L.fog);
+      scene.fog.density = potato ? Math.max(L.density, 0.0052) : L.density;
+      hemi.color.set(L.hemi[0]);
+      hemi.groundColor.set(L.hemi[1]);
+      hemi.intensity = L.hemi[2] * (potato ? POTATO_SKY : 1);
+      sun.color.set(L.sun);
+      sun.intensity = L.sunI;
+      sunDir.set(...L.dir).normalize();
+      if (q > 0) sun.shadow.intensity = L.night > 0.5 ? 0.75 : 0.9;
+      for (const [m, c, day] of G.glow) m.color.copy(c).multiplyScalar(on ? 1 : day);
+      for (const [m, o] of G.pool) m.opacity = o * on;
+      for (const [m, e, wall] of G.bulb) {
+        m.emissiveIntensity = e * (on ? 1 : 0.04);
+        // Hochhäuser sind für die Nacht gemalt, am Tag tragen sie hellen Putz
+        if (wall) m.map = on ? wall : (m.userData.day ??= m.userData.wall());
+      }
+      for (const [m, c] of G.far) m.color ? m.color.copy(c).multiplyScalar(L.amb) : 0;
+      for (const [l, i] of G.lamp) l.intensity = i * on;
+      if (M.sea) M.sea.value = L.amb;
+      return L;
+    };
+    if (hour >= 0) setTime(hour);
     return {
-      root, H, cones, mood: M, follow, road,
+      root, H, cones, mood: M, follow, road, setTime,
       update: (t, cam) => anim.forEach((f) => f(t, cam)),
       dispose() {
         scene.remove(root);
@@ -865,6 +928,7 @@ export function buildWorld(scene, track, P, q) {
           o.geometry?.dispose();
           for (const m of [o.material].flat()) {
             if (!m) continue;
+            m.userData.day?.dispose?.();
             for (const k of ["map", "emissiveMap", "roughnessMap", "bumpMap"]) m[k]?.dispose();
             m.dispose();
           }

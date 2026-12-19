@@ -10,10 +10,11 @@ import { trackPath } from "./hud.js";
 import { audio } from "./engine-audio.js";
 import { Music } from "./music.js";
 import { Bench } from "./bench.js";
-import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS } from "./options.js";
+import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS, clock } from "./options.js";
+import { MOODS, TIMES } from "./sky.js";
 import { tuning, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
 import { icon } from "./icons.js";
-import { DriftAccount } from "./account.js";
+import { DriftAccount, PERKS } from "./account.js";
 
 const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TUNE = window.GiGDriftTune, { LIGHT } = TUNE, $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -67,11 +68,13 @@ setBinds(save.binds);
 const HEX = /^#[0-9a-f]{6}$/i;
 const lookOf = (car) => {
   const d = defaultLook(car), s = save.looks[car] || {};
-  return { ...d, ...TUNE.clean(s, car), car, paint: HEX.test(s.paint) ? s.paint : d.paint, rim: HEX.test(s.rim) ? s.rim : d.rim };
+  const l = TUNE.clean(s, car);
+  if (account && !account.may(l.coat)) l.coat = "";
+  return { ...d, ...l, car, paint: HEX.test(s.paint) ? s.paint : d.paint, rim: HEX.test(s.rim) ? s.rim : d.rim };
 };
 let account;
 let guest = { name: save.name, car: save.car, looks: structuredClone(save.looks), best: structuredClone(save.best) };
-const snapshot = () => ({ car: save.car, looks: Object.fromEntries(CAR_IDS.map(id => { const { car, ...look } = lookOf(id); return [id, look]; })), best: structuredClone(save.best) });
+const snapshot = () => ({ car: save.car, looks: Object.fromEntries(CAR_IDS.map((id) => { const { car, ...look } = lookOf(id); return [id, { ...look, coat: save.looks[id]?.coat || "" }]; })), best: structuredClone(save.best) });
 const store = () => {
   if (account?.profile) account.changed();
   else guest = { name: save.name, ...snapshot() };
@@ -81,7 +84,7 @@ const store = () => {
 };
 
 /* ---------- Aufbau ---------- */
-const ui = $("#ui"), hud = $("#hud"), gfx = new Gfx($("#game")), input = new Input(), net = new Net(), bench = new Bench();
+const ui = $("#ui"), hud = $("#hud"), gfx = new Gfx($("#game"), opt.quality), input = new Input(), net = new Net(), bench = new Bench();
 const applyGfx = () => {
   Object.assign(gfx.opt, { res: opt.res, bloom: opt.bloom, shadows: opt.shadows });
   gfx.setQuality(opt.quality);
@@ -99,14 +102,32 @@ const toast = (t) => {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => e.classList.remove("on"), 3200);
 };
-account = new DriftAccount({ snapshot, notify: toast, onProfile(profile, data) {
-  if (profile) {
-    save.name = profile.username; save.car = CAR_IDS.includes(data?.car) ? data.car : "s15";
-    save.looks = data?.looks || {}; save.best = data?.best || {};
-  } else Object.assign(save, structuredClone(guest));
-  if (!race && garage) { garage.setLook(lookOf(carNow())).catch(() => {}); if (screen === "home") show("home"); }
-} });
-account.importGuest = () => { const data = structuredClone(guest); save.car = data.car; save.looks = { ...save.looks, ...data.looks }; for (const [k,v] of Object.entries(data.best)) save.best[k] = Math.max(v, save.best[k] || 0); store(); if (!race && garage) garage.setLook(lookOf(carNow())).catch(() => {}); };
+/* Konto oben rechts in der Ecke: Name und Stufe, sonst der Weg zur Anmeldung */
+const corner = () => {
+  const b = $("#me"), p = account?.profile;
+  b.hidden = !!race || !["home", "solo", "local", "online", "lobby", "pick"].includes(screen);
+  b.className = p ? "in" : "";
+  b.innerHTML = p ? `<span class="face">${esc(p.username[0].toUpperCase())}<i class="${account.state}"></i></span><span><b>${esc(p.username)}</b><small>Stufe ${account.level.level}</small></span>` : `${icon("user")}<span><b>Anmelden</b></span>`;
+  b.setAttribute("aria-label", p ? "Konto von " + p.username : "Anmelden oder Konto erstellen");
+};
+account = new DriftAccount({
+  snapshot, notify: toast, onstatus: () => corner(),
+  names: { car: (id) => P.CARS[id]?.name || id, track: (id) => P.TRACKS[id]?.name || id },
+  /* first = dieses Konto war noch nie in GIG-DRIFT: die Garage von vor der Anmeldung zieht mit um */
+  onProfile(profile, data, first) {
+    if (first) Object.assign(save, structuredClone(guest), { name: profile.username });
+    else if (profile) {
+      save.name = profile.username;
+      save.car = CAR_IDS.includes(data?.car) ? data.car : save.car;
+      save.looks = structuredClone(data?.looks || save.looks);
+      save.best = { ...(data?.best || save.best) };
+    } else Object.assign(save, structuredClone(guest));
+    corner();
+    if (race || !garage) return;
+    garage.setLook(lookOf(carNow())).catch(() => {});
+    if (["home", "online"].includes(screen)) show(screen);
+  },
+});
 const applySound = () => {
   audio.setMasterVolume(opt.volume);
   audio.setMix({ engine: opt.engine, effects: opt.effects, tyres: opt.tyres, ui: opt.clicks });
@@ -128,6 +149,8 @@ const tune = () => {
 };
 const applyInput = () => Object.assign(input.opt, { steer: opt.steer, dead: opt.dead, vib: opt.vib });
 applyInput();
+// Lange Fahrten zwischendurch sichern
+setInterval(() => race && account.keep(), 60000);
 addEventListener("pointerdown", wake);
 addEventListener("keydown", wake);
 function newGarage() {
@@ -146,7 +169,7 @@ function newGarage() {
   garage.sens = opt.garage;
 }
 let booted = false, garageDirty = false;
-const presetName = () => ["Niedrig", "Mittel", "Hoch"][gfx.q];
+const presetName = () => gfx.potato ? "Potato" : ["Niedrig", "Mittel", "Hoch"][gfx.q];
 const graphicsLabel = () => opt.quality === "auto" ? "Auto · " + presetName() : presetName();
 function renderInfo() {
   const size = gfx.canvas.width + " × " + gfx.canvas.height + " px";
@@ -182,6 +205,9 @@ function optRow([k, label, type, ...a]) {
     <output id="render-info">${renderInfo()}</output>
     <small>${gfx.auto ? "Auto passt die Auflösung an die Bildrate an." : "Die Auflösung bleibt auf dem eingestellten Wert."}</small>
     </div>`;
+  if (type === "time") return `<div class="pickrow"><span>Uhrzeit</span><div class="chips" role="radiogroup" aria-label="Uhrzeit">${TIMES.map(([v, n]) => `<button role="radio" aria-checked="${opt.time === v}" data-act="optpick" data-k="time" data-v="${v}">${n}</button>`).join("")}</div></div>
+    ${slider("opt:time", "Genau einstellen", 0, 24, 0.25, opt.time < 0 ? (race?.world.mood.hour ?? MOODS[P.TRACKS[cfg().track].mood].hour) : opt.time, clock(opt.time))}
+    <p class="keys">Straßenlaternen, Schilder und Fenster gehen abends von selbst an. Die Uhrzeit gilt für dein Bild, nicht für Mitspieler.</p>`;
   if (type === "toggle") return toggle(label, "opt", opt[k], k);
   if (type === "range") return slider("opt:" + k, label, a[0], a[1], a[2], opt[k], a[3](opt[k]));
   return `<div class="pickrow"><span>${label}</span><div class="chips" role="radiogroup" aria-label="${label}">${a[0].map(([v, n]) => `<button role="radio" aria-checked="${opt[k] === v}" data-act="optpick" data-k="${k}" data-v="${v}">${n}</button>`).join("")}</div></div>`;
@@ -194,11 +220,11 @@ const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Auto
   <h2>Automodelle</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>`;
 
 const SCREENS = {
-  home: () => `<div class="home-title"><div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div><button class="graphics-link" data-act="graphics">${icon("grafik")}<span>Grafik<small>${graphicsLabel()}</small></span></button></div>
+  home: () => `<div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div>
     <nav class="gates">${[["solo", "Einzelspieler", "Frei driften, mit oder ohne Bots", "big"], ["local", "Splitscreen", "Zu zweit bis viert", ""], ["online", "Online", "Lobby mit Freunden", ""], ["garage", "Garage", "Autos ansehen und umbauen", "big low"]]
       .map(([a, t, s, c]) => `<button class="gate ${c}" data-act="go" data-v="${a}"><img src="img/${a}.webp" alt="" decoding="async"><span><b>${t}</b><small>${s}</small></span></button>`).join("")}</nav>
-    <button class="row solo account-entry" data-act="account"><span>${account.profile ? esc(account.profile.username) : "GiG-Konto"}</span><small>${account.profile ? "Konto verwalten" : "Anmelden"}</small></button>
-    <button class="row solo set" data-act="go" data-v="settings">${icon("gear")}<span>Einstellungen</span></button>`,
+    <div class="pair"><button class="row solo" data-act="go" data-v="settings">${icon("gear")}<span>Einstellungen</span></button><button class="row solo" data-act="graphics">${icon("grafik")}<span>Grafik</span><em>${graphicsLabel()}</em></button></div>
+    <div class="sites"><a href="https://gig-games.onrender.com" target="_blank" rel="noopener">${icon("dice")}<span><b>GiG Games</b><small>Partyspiele mit Freunden</small></span>${icon("away")}</a><a href="https://gig-race.onrender.com" target="_blank" rel="noopener">${icon("flag")}<span><b>GiG Race (Beta)</b><small>Rennen, bald online</small></span>${icon("away")}</a></div>`,
   solo: () => head("Einzelspieler", "単走") + `<div class="scroll">${driveSettings(save.drift, 7)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`,
   local: () => {
     const pads = input.pads().length;
@@ -212,17 +238,18 @@ const SCREENS = {
     return head("Dein Auto", "出走") + `<div class="scroll">${n > 1 ? tabs(Array.from({ length: n }, (_, i) => [String(i), "Spieler " + (i + 1)]), String(who), "who") : ""}
       <div class="bigname"><h2>${P.CARS[l.car].sub}</h2><b>${P.CARS[l.car].name}</b><p>${factsOf(l.car)}</p></div>
       <div class="rows"><button class="row" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>
-      <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${bots ? bots + (bots > 1 ? " Bots" : " Bot") : "Ohne Bots"}</em></button></div>${n > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</div>
+      <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${bots ? bots + (bots > 1 ? " Bots" : " Bot") : "Ohne Bots"}</em></button>
+      <button class="row" data-act="time"><span>Uhrzeit</span><em>${clock(opt.time)}</em></button></div>${n > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</div>
       <button class="main" data-act="play">Losfahren</button>
 `;
   },
-  online: () => head("Online", "通信") + `<form data-form="join"><label class="field"><span>Dein Name</span><input name="name" maxlength="14" autocomplete="nickname" value="${esc(save.name)}" placeholder="Fahrer"></label>
+  online: () => head("Online", "通信") + `<form data-form="join">${account.profile ? `<p class="asname"><span class="face">${esc(save.name[0].toUpperCase())}</span><span>Du fährst als <b>${esc(save.name)}</b></span></p>` : `<label class="field"><span>Dein Name</span><input name="name" maxlength="14" autocomplete="nickname" value="${esc(save.name)}" placeholder="Fahrer"></label>`}
       <button class="main" type="button" data-act="create">Lobby erstellen</button>
       <label class="field"><span>Oder Code eingeben</span><input name="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"></label><p class="err" role="alert"></p></form>`,
   lobby: () => {
     const r = net.room, host = r.hostId === net.id, d = r.settings, T = P.TRACKS[d.track];
     return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
-      <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
+      <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}${p.gig ? '<b class="gigmark" title="Mit GiG-Konto">GiG</b>' : ""}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
       ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>Bots</span><em>${d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
       <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button></div>
       ${host ? `<button class="main" data-act="begin">Losfahren</button>` : `<p class="keys wait">Der Host startet gleich. Wer später kommt, steigt einfach ein.</p>`}`;
@@ -230,14 +257,14 @@ const SCREENS = {
   garage: () => {
     const l = lookOf(carNow()), list = tabsOf(l.car), W = garage.car?.model.id === l.car ? garage.car.model.info.wheels : null, deg = (w) => (w ? Math.round(((w.camber * 180) / Math.PI) * 2) / 2 : 0);
     if (!list.some((t) => t[0] === tab)) tab = "auto";
-    return head("Garage", "車庫") + `<div class="split">${rail(list, tab, "tab")}<div class="scroll">${tuning(l, tab, [deg(W?.f), deg(W?.r)], part[tab])}</div></div>`;
+    return head("Garage", "車庫") + `<div class="split">${rail(list, tab, "tab")}<div class="scroll">${tuning(l, tab, [deg(W?.f), deg(W?.r)], part[tab], (v) => (account.may(v) ? "" : account.profile ? "ab Stufe " + PERKS[v] : "mit Konto"))}</div></div>`;
   },
   settings: () => head("Einstellungen", "設定") + `<div class="split">${rail(Object.entries(TABS).map(([k, [n]]) => [k, n]), setTab, "settab")}<div class="scroll"><div class="rows">${TABS[setTab][1].map(optRow).join("")}</div>${setTab === "steuerung" ? bindRows() : setTab === "spiel" ? gameRows() : ""}</div></div>`,
   pause: () => {
     const on = race?.session.online, host = on && net.room?.hostId === net.id;
     const b = (a, i, t, v = "") => `<button data-act="${a}" data-v="${v}">${icon(i)}<span>${t}</span></button>`, me = race?.session.humans.length === 1 && race.session.info(race.session.humans[0]);
     return `<div class="stop"><h1>${on ? "Menü" : "Pause"}</h1><p>${race?.session.track.def.name || ""}${me ? ` · ${Math.round(me.score || 0).toLocaleString("de-DE")} Punkte` : ""}</p></div>
-      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("graphics", "grafik", "Grafik · " + graphicsLabel())}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
+      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("time", "clock", "Uhrzeit · " + clock(opt.time))}${b("graphics", "grafik", "Grafik · " + graphicsLabel())}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
       <aside>${race?.session.humans.length > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</aside>`;
   },
 };
@@ -253,7 +280,7 @@ function show(name) {
   ui.className = !name ? "" : race ? "over" : "menu";
   document.body.classList.toggle("held", !!race && !!name);
   ui.dataset.screen = name;
-  document.body.classList.toggle("preview-graphics", name === "settings" && setTab === "grafik");
+  document.body.classList.toggle("preview-graphics", name === "settings" && ["grafik", "zeit"].includes(setTab));
   p.innerHTML = name ? SCREENS[name]() : "";
   if (same) {
     if ($(".scroll", p)) {
@@ -268,6 +295,7 @@ function show(name) {
     if (name === "pause") $(".main", p)?.focus({ preventScroll: true });
   }
   sub = page;
+  corner();
   if (race) return;
   if (was === "garage" && name !== "garage") garage.close();
   // Außerhalb von Garage und Autowahl steht immer das eigene Auto da
@@ -338,6 +366,7 @@ async function run(make, devices) {
     oncamera: (m) => ((opt.camera = m), store()),
     onload: (p) => race === r && load.set(p),
     onhold: () => race === r && audio.suspend(),
+    onstat: (dt, s, car, score) => account.stats.tick(dt, s, car, session.track.id, score),
     best: save.best[session.track.id] || 0,
     onbest: (v) => ((save.best[session.track.id] = v), store()),
     help: Object.keys(save.best).length ? "" : "Einlenken, Handbremse antippen, dann gegenlenken",
@@ -357,10 +386,12 @@ async function run(make, devices) {
     return toast("Die Strecke konnte nicht geladen werden.");
   }
   if (race !== r) return;
+  account.stats.round();
   audio.fade(1, 0.8);
   load.close();
 }
 function endRace() {
+  if (race) account.keep();
   race?.dispose();
   race = null;
   if (garageDirty) { newGarage(); garageDirty = false; }
@@ -438,8 +469,9 @@ async function enter(event, data, btn) {
   try {
     await net.connect();
     if (account.profile) {
-      const a = await net.ask("account:login", { token: await account.token() });
-      if (!a.ok) throw Error(a.error);
+      // Schläft der Kontoserver, geht es trotzdem los, nur ohne GiG-Zeichen
+      const a = await net.ask("account:login", { token: await account.token() }, 22000).catch((e) => ({ error: e.message }));
+      if (!a.ok) console.warn("Anmeldung am Spielserver:", a.error);
     } else await net.ask("account:logout");
     r = await net.ask(event, { name: account.profile?.username || save.name, look: lookOf(save.car), ...data });
   } catch (e) {
@@ -492,11 +524,11 @@ function setOpt(k, v) {
   else opt[k] = v;
   store();
   if (["quality", "shadows"].includes(k)) {
-    const old = gfx.q;
+    const old = gfx.q, spud = gfx.potato;
     applyGfx();
     if (race) {
       garageDirty = true;
-      if (gfx.q !== old) race.refreshQuality().catch(e => {
+      if (gfx.q !== old || gfx.potato !== spud) race.refreshQuality().catch(e => {
         console.error(e);
         toast("Fahrzeugdetails konnten nicht nachgeladen werden.");
       });
@@ -523,6 +555,7 @@ function setOpt(k, v) {
 const ACT = {
   account: () => account.open(),
   graphics: () => { from = screen; setTab = "grafik"; show("settings"); },
+  time: () => { from = screen; setTab = "zeit"; show("settings"); },
   go: (b) => {
     const v = b.dataset.v;
     if (v === "solo" || v === "local") mode = v;
@@ -562,6 +595,10 @@ const ACT = {
   // Autos
   look: (b) => {
     const k = b.dataset.k;
+    if (k === "coat" && !account.may(b.dataset.v)) {
+      if (account.profile) return toast(`Gibt es ab Stufe ${PERKS[b.dataset.v]}. Du bist auf Stufe ${account.level.level}.`);
+      return account.open();
+    }
     if (b.dataset.shot) garage.aim(b.dataset.shot);
     look({ [k]: b.dataset.v });
     show(screen);
@@ -742,6 +779,7 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
   } else if (["pick", "lobby"].includes(screen) && !race && /^Arrow(Left|Right)$/.test(e.code) && !e.target.matches("input")) ACT.next({ dataset: { d: e.code === "ArrowRight" ? 1 : -1 } });
 });
+$("#me").addEventListener("click", () => (audio.playUi("click"), account.open()));
 document.addEventListener("visibilitychange", () => {
   tune();
   if (document.hidden && bench.on) bench.stop(), tools();
@@ -821,5 +859,5 @@ if (screen === "online") {
   // Load other cars on demand rather than burst-fetching every high-detail model in the menu.
 }
 // Restore the shared login after the first visible frame; never block guest play.
-setTimeout(() => account.init().catch(() => {}), 1000);
-window.GiGDrift = { load, gfx, input, net, save, bench, audio, get race() { return race; }, get garage() { return garage; }, get music() { return music; } };
+setTimeout(() => account.init().catch((e) => console.warn("GiG-Konto:", e.message)), 1000);
+window.GiGDrift = { account, load, gfx, input, net, save, bench, audio, get race() { return race; }, get garage() { return garage; }, get music() { return music; } };

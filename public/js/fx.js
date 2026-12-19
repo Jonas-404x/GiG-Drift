@@ -67,6 +67,19 @@ const puffTex = () => {
   }, { srgb: false });
   return t;
 };
+/* Mündungen der Auspuffrohre im Auto (x nach links, y hoch, z nach vorn), am Modell ausgemessen */
+const PIPES = {
+  s15: [[0.415, 0.175, -2.15]],
+  "s15.exhaust_twin": [[0.335, 0.162, -2.2], [0.465, 0.162, -2.2]],
+  "s15.exhaust_cannon": [[0.41, 0.175, -2.22]],
+  sx180: [[0.49, 0.155, -2.23]],
+  ae86: [[0.465, 0.24, -2.03]],
+  rx7: [[-0.48, 0.26, -2.03], [-0.57, 0.26, -2.03]],
+  r34: [[0.45, 0.345, -2.26], [0.345, 0.345, -2.26]],
+  "r34.exhaust_cannon": [[0.4, 0.34, -2.32]],
+  m3: [[0.33, 0.275, -2.185], [0.243, 0.275, -2.185], [-0.243, 0.275, -2.185], [-0.33, 0.275, -2.185]],
+  lp770: [[0.135, 0.325, -2.24], [0, 0.36, -2.295], [-0.135, 0.325, -2.24]],
+};
 export class Effects {
   constructor(scene, mood, q, smokiness = 1) {
     this.scene = scene;
@@ -89,9 +102,8 @@ export class Effects {
     g.setAttribute("iDat", this.aDat);
     g.instanceCount = n;
     const puff = puffTex();
-    const smoke = mood === "city" ? [0.42, 0.40, 0.52] : [0.86, 0.80, 0.80];
     this.smokeMat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: puff }, tint: { value: new THREE.Color(...smoke) } },
+      uniforms: { map: { value: puff }, tint: { value: new THREE.Color() } },
       transparent: true, depthWrite: false,
       vertexShader: `attribute vec3 iPos; attribute vec4 iDat; varying vec2 vUv; varying float vA; varying float vT;
         void main(){ vec4 c=viewMatrix*vec4(iPos,1.); float s=sin(iDat.z),k=cos(iDat.z); vec2 q=mat2(k,-s,s,k)*position.xy*iDat.x;
@@ -105,6 +117,7 @@ export class Effects {
           // Oben hell, unten im eigenen Schatten
           gl_FragColor=vec4(tint*vT*mix(.42,1.12,t.r),a); }`,
     });
+    this.light(mood);
     const m = new THREE.Mesh(g, this.smokeMat);
     m.frustumCulled = false;
     m.renderOrder = 5;
@@ -160,11 +173,21 @@ export class Effects {
     const f1 = new THREE.PlaneGeometry(0.26, 0.8).rotateX(-Math.PI / 2).translate(0, 0, -0.22);
     this.flameGeo = [f1, f1.clone().rotateZ(Math.PI / 2)];
   }
+  /* Qualm nimmt die Helligkeit der Umgebung an */
+  light(L) {
+    const n = L.night, f = L.plain ? 1 : 0.85 + 0.2 * Math.min(1, L.amb);
+    this.smokeMat.uniforms.tint.value.setRGB((0.86 - 0.44 * n) * f, (0.8 - 0.4 * n) * f, (0.8 - 0.28 * n) * f);
+  }
   attach(car) {
-    const f = new THREE.Group();
-    for (const g of this.flameGeo) f.add(new THREE.Mesh(g, this.flameMat));
-    const pipe = { exhaust_twin: [0.4, 0.162, -2.2], exhaust_cannon: [0.41, 0.175, -2.22] }[car.look.exhaust] || (car.model.id === "s15" ? [0.415, 0.175, -2.1] : [0.5, 0.25, -car.model.info.length / 2 + 0.1]);
-    f.position.set(...pipe);
+    const f = new THREE.Group(), id = car.model.id, pipes = PIPES[id + "." + car.look.exhaust] || PIPES[id] || [[0, 0.3, -car.model.info.length / 2]];
+    for (const p of pipes) {
+      const one = new THREE.Group();
+      for (const g of this.flameGeo) one.add(new THREE.Mesh(g, this.flameMat));
+      one.position.set(...p);
+      // Enge Rohre, kleine Flammen
+      one.userData.k = pipes.length > 1 ? 0.72 : 1;
+      f.add(one);
+    }
     f.visible = false;
     car.body.add(f);
     car.fx = { flame: f, until: 0, acc: 0, last: [null, null, null, null], thr: 0 };
@@ -250,7 +273,8 @@ export class Effects {
     f.thr = throttle;
     const on = s.boosting > 0.25 || now < f.until;
     f.flame.visible = on;
-    if (on) f.flame.scale.set(0.8 + Math.random() * 0.5, 0.8 + Math.random() * 0.5, (s.boosting > 0.25 ? 1.3 : 0.8) + Math.random() * 0.6);
+    // Jede Flamme wächst aus ihrem eigenen Rohr heraus
+    if (on) for (const p of f.flame.children) p.scale.set(0.8 + Math.random() * 0.5, 0.8 + Math.random() * 0.5, (s.boosting > 0.25 ? 1.3 : 0.8) + Math.random() * 0.6).multiplyScalar(p.userData.k);
     if (s.hit > 2.5) {
       const n = Math.sign((s.side || 0)) || 1;
       this.sparks(s.x + ch * 0.9 * n, yAt(s.x, s.z) + 0.45, s.z - sh * 0.9 * n, Math.min(14, s.hit * 1.5) | 0, s.vx * 0.05, s.vz * 0.05, 6);

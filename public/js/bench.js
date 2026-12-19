@@ -18,6 +18,7 @@ export class Bench {
     this.rpm = 180;
     this.thr = 0;
     this.lim = 0;
+    this.fall = 0;
     this.cs.setVolume(0.9);
     return true;
   }
@@ -42,7 +43,20 @@ export class Bench {
     } else if (this.t < 1.15) (want = 2300), (fast = 9), (thr = 0.45);
     else if (gas) (want = M.max + 300), (fast = 3.2), (thr = 1);
     this.thr += (thr - this.thr) * (1 - Math.exp(-dt * 16));
-    this.rpm += (want - this.rpm) * (1 - Math.exp(-dt * fast));
+    if (this.t < 1.15 || gas) {
+      this.rpm += (want - this.rpm) * (1 - Math.exp(-dt * fast / M.inertia));
+      this.fall = 0;
+    } else {
+      // Schwungmasse: fast gerader Abfall, dann fängt der Leerlaufregler weich auf.
+      let left = Math.min(dt, 0.1);
+      while (left > 0) {
+        const h = Math.min(left, 0.005), above = this.rpm - M.idle;
+        const accel = above > 900 ? (-4200 / M.inertia - this.fall) * 18 : -above * 48 / M.inertia - this.fall * 1.6 * Math.sqrt(48 / M.inertia);
+        this.fall += accel * h;
+        this.rpm += this.fall * h;
+        left -= h;
+      }
+    }
     // Begrenzer: hämmert, solange das Gas steht
     this.lim = Math.max(0, this.lim - dt);
     if (this.rpm > M.max) (this.rpm = M.max - 260), (this.lim = 0.12);

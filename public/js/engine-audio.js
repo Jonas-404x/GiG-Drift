@@ -245,6 +245,10 @@ export class CarSound {
     if (!this.M) {
       this.squeal = noiseSrc('bandpass', 700, 2.2, this.tyMix);
       this.rasp = noiseSrc('bandpass', this.ch.formant, 1.2, this.engMix);
+      this.brakeNoise = noiseSrc('lowpass', 380, 0.7, this.tyMix);
+      this.revOsc = keep(c.createOscillator()); this.revOsc.type = 'triangle';
+      this.revGain = keep(c.createGain()); this.revGain.gain.value = 0;
+      this.revOsc.connect(this.revGain).connect(this.engMix); this.revOsc.start();
     }
     this.rumble = noiseSrc('lowpass', 260, 0.8);
     this.wind = noiseSrc('lowpass', 600, 0.5);
@@ -285,16 +289,16 @@ export class CarSound {
     if (st.shift && r > 0.45) pop = 1 + Math.round(Math.random() * 2);
     if (this.prevThrottle > 0.6 && thr < 0.2 && r > 0.4) pop += 2;
     // Schubbetrieb: es knallt in Abständen weiter nach
-    if (thr < 0.08 && r > 0.35 && Math.random() < dt * 7 * r) pop++;
+    if (thr < 0.08 && r > 0.35 && Math.random() < dt * 0.7 * r) pop++;
     // Beim Schalten reißt der Schub kurz ab
     this.gap = st.shift ? 0.09 : Math.max(0, (this.gap || 0) - dt);
     const k = this.gap > 0 ? 0.1 : 1;
-    this.motor.port.postMessage({ rpm, thr: thr * k, load: Math.max(load * k, 0), boost: this.boost.v, lim: st.limiter ? 1 : 0, run: st.off ? 0 : 1, inside: st.inside ? 1 : 0, bov, pop });
+    this.motor.port.postMessage({ rpm, thr: thr * k, load: Math.max(load * k, 0), boost: this.boost.v, lim: st.limiter ? 1 : 0, run: st.off ? 0 : 1, inside: st.inside ? 1 : 0, speed: Math.abs(st.speed ?? 0), reverse: st.reverse ? 1 : 0, bov, pop });
     const speed = Math.abs(st.speed ?? 0), dry = (st.surface ?? 0) !== 2 ? 1 : 0, b = st.burn ?? 0, q = Math.max(0, slip - 0.12) / 0.88;
     this.tyres.port.postMessage({
       squeal: dry * Math.min(1, Math.pow(q, 0.75) * 0.95 + b * 0.55), scrub: dry * Math.min(1, slip * 0.9 + b * 0.8),
-      // Schnelles Rutschen kreischt höher, viel Winkel heult tiefer
-      pitch: 0.86 + Math.min(0.42, speed / 90) - slip * 0.16 + b * 0.22, harsh: Math.min(1, b * 0.9 + slip * 0.35),
+      slip: dry * slip, slide: dry * (st.slide ?? 0), speed, brake: st.brake ?? 0, lock: st.lock ? 1 : 0,
+      pitch: 0.7 + slip * 0.7, harsh: Math.min(1, b * 0.9 + slip * 0.65),
     });
     this.set(this.wall.frequency, st.inside ? 2600 : 20000, 0.08);
   }
@@ -314,10 +318,9 @@ export class CarSound {
     this.set(this.peak.gain, ch.fg * (0.4 + 0.6 * Math.min(1, r * 1.2)), 0.08);
     this.set(this.gB.gain, ch.intake * (0.25 + 0.5 * load) * (0.4 + r), 0.06);
     let eg = 0.13 + load * 0.15 + r * 0.05;
-    // Im Leerlauf nimmt der Tiefpass viel weg, das gleicht dieser Aufschlag aus
-    if (thr < 0.1) eg *= 0.6 + 1.4 * Math.max(0, 1 - r * 5);
+    if (thr < 0.1) eg = 0.09 + 0.16 * r;
     if (st.shift) { this.engGain.gain.cancelScheduledValues(this.c.currentTime); this.engGain.gain.setValueAtTime(eg * 0.35, this.c.currentTime); }
-    this.set(this.engGain.gain, eg, 0.04);
+    this.set(this.engGain.gain, st.off ? 0 : eg, 0.05);
     this.set(this.rasp.f.frequency, ch.formant * (0.6 + r * 0.5), 0.05);
     this.set(this.rasp.g.gain, ch.rasp * (0.2 + load) * (0.3 + r) * 0.5, 0.06);
 
@@ -341,8 +344,13 @@ export class CarSound {
     // Reifen
     const onTarmac = surface === 0 || surface === 1 || surface === 4;
     this.squealMod += dt * 3;
-    this.set(this.squeal.f.frequency, 620 + Math.sin(this.squealMod) * 60 + slip * 90, 0.05);
-    this.set(this.squeal.g.gain, onTarmac ? Math.pow(slip, 1.5) * 0.2 * Math.min(1, speed / 6) : 0, 0.06);
+    const slide = Math.min(1, Math.max(slip, (st.slide ?? 0) / 25)), locked = st.lock ? 1 : 0;
+    this.set(this.squeal.f.frequency, locked ? 1150 : 300 + slide * 700 + Math.sin(this.squealMod) * 35, 0.05);
+    this.set(this.squeal.f.Q, locked ? 6 : 5 - slide * 4, 0.05);
+    this.set(this.squeal.g.gain, onTarmac ? (slide * slide * 0.45 + locked * 0.35) * Math.min(1, speed / 2 + (st.burn ?? 0)) : 0, 0.06);
+    this.set(this.brakeNoise.g.gain, Math.max(0, Math.min(1, st.brake ?? 0)) * Math.min(1, speed / 8) * 0.1, 0.05);
+    this.set(this.revOsc.frequency, Math.max(8, speed * 55), 0.035);
+    this.set(this.revGain.gain, st.reverse && !st.off ? Math.min(1, speed * speed / 4) * (0.018 + thr * 0.05) : 0, 0.05);
     this.prevRpm = rpm;
   }
 

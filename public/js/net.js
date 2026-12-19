@@ -39,8 +39,8 @@ export class Net {
     this.offset = this.offset === undefined || Math.abs(this.offset - best.off) > 80 ? best.off : this.offset + (best.off - this.offset) * 0.3;
     this.ping = [...this.samples].sort((x, y) => x.rtt - y.rtt)[this.samples.length >> 1].rtt;
   }
-  ask(event, data = {}) {
-    return new Promise((ok) => this.socket.timeout(6000).emit(event, data, (e, r) => ok(e ? { ok: false, error: "Keine Antwort vom Server." } : r)));
+  ask(event, data = {}, wait = 6000) {
+    return new Promise((ok) => this.socket.timeout(wait).emit(event, data, (e, r) => ok(e ? { ok: false, error: "Keine Antwort vom Server." } : r)));
   }
   serverNow() {
     return performance.now() + (this.offset || 0);

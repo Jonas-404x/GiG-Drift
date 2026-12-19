@@ -1,6 +1,7 @@
 /* Garage und Menühintergrund: das eigene Auto zum Ansehen. Drehen, heranzoomen, Klappen öffnen, einsteigen. */
 import * as THREE from "three";
 import { canvasTex, makeEnv } from "./world.js";
+import { Backdrop } from "./backdrop.js";
 import { Car, loadCar, loadKit, loadPiece, EYES, hasStrobe, BAY_FLASH } from "./car.js";
 
 const { LIGHT } = window.GiGDriftTune;
@@ -66,6 +67,7 @@ export class Garage {
     }));
     floor.receiveShadow = true;
     s.add(floor);
+    s.add((this.back = new Backdrop(gfx.q)).group);
     // Sonne: bleibt immer hinter dem Auto, dreht mit der Kamera
     const sun = canvasTex(1024, 1024, (g, w, h) => {
       const l = g.createLinearGradient(0, 0, 0, h);
@@ -83,7 +85,8 @@ export class Garage {
       g.textBaseline = "middle";
       g.fillText("走", w / 2, h * 0.43);
     });
-    this.sun = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), new THREE.MeshBasicMaterial({ map: sun, transparent: true, fog: false, toneMapped: false }));
+    this.sun = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), new THREE.MeshBasicMaterial({ map: sun, transparent: true, fog: false, toneMapped: false, depthWrite: false }));
+    this.sun.renderOrder = -1;
     s.add(this.sun);
     const key = (this.key = new THREE.SpotLight(0xfff0e0, 30, 24, 0.62, 0.8, 1.6));
     key.position.set(3.5, 7, 3);
@@ -134,7 +137,7 @@ export class Garage {
         this.swap = null;
         this.loading = false;
         this.car?.dispose();
-        const c = (this.car = new Car(m, this.look, this.gfx.q));
+        const c = (this.car = new Car(m, this.look, this.gfx.q, undefined, null, true, this.gfx.potato));
         c.lazy = 2.6; // in Ruhe sieht man die Lampen hochglimmen
         c.lamps(0, 0, this.lights ? 1 : 0);
         c.turn(0.38);
@@ -356,6 +359,7 @@ export class Garage {
     this.rimLight.intensity = 18 * (0.25 + 0.75 * this.dim);
     this.sky.intensity = 0.4 * this.dim;
     this.scene.environmentIntensity = 0.04 + 0.51 * this.dim;
+    this.back.step(this.t, dt);
     const car = this.car;
     if (car) {
       car.moveFlaps(dt);
@@ -421,5 +425,7 @@ export class Garage {
     this.key.shadow.dispose();
     this.scene.traverse(o => { if (!o.isMesh) return; o.geometry?.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.map?.dispose(); m.roughnessMap?.dispose(); m.dispose(); } });
     this.env.dispose();
+    this.back.lamps.dispose();
+    this.back.petals.dispose();
   }
 }
