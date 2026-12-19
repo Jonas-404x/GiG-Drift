@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { drawMini, far } from "./map.js";
+import { drawMini, far, bright } from "./map.js";
 const V = new THREE.Vector3();
 /* Anzeige je Ansicht: Punkte, bester Drift, laufender Drift mit Winkel, Tacho mit Nitro, Karte. */
 export const num = (v) => Math.round(v).toLocaleString("de-DE");
@@ -197,7 +197,7 @@ export class Hud {
           const el = document.createElement("div");
           el.className = "h-mate";
           el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 16L12 15.500l-7.500 4z"/></svg><span></span>';
-          el.querySelector("svg").style.color = e.look.paint;
+          el.querySelector("svg").style.color = bright(e.look.paint);
           this.el.append(el);
           this.mates.set(e.id, (m = { el, arrow: el.firstChild, label: el.lastChild, check: 0, hidden: false }));
         }

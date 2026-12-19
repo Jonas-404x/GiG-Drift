@@ -57,6 +57,28 @@ export function cityGlow({ city, root, inst, anim, M }) {
   }, { color: () => SHOP });
   if (doors) (doors.receiveShadow = false), (doors.renderOrder = 1);
 
+  // Schaufenster von innen beleuchtet: hellt auf, was dort schon steht, statt es zu überdecken
+  const window_ = canvasTex(128, 64, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const r = g.createLinearGradient(0, 0, 0, h);
+    for (const [p, c] of [[0, 0], [0.08, 1], [0.6, 0.72], [0.93, 0.4], [1, 0]]) r.addColorStop(p, `rgb(${[255, 255, 255].map((v) => Math.round(v * c)).join()})`);
+    g.fillStyle = r;
+    g.fillRect(0, 0, w, h);
+  });
+  const inner = new THREE.MeshBasicMaterial({ map: window_, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor });
+  inner.color.set("#ffc27a").multiplyScalar(9);
+  const panes = inst(new THREE.PlaneGeometry(1, 1), inner, shops, (p, d) => {
+    const v = p.d + 0.42, x = p.x + p.tz * v, z = p.z - p.tx * v;
+    d.position.set(x, H(x, z) + 1.75, z);
+    d.rotation.y = Math.atan2(p.tz, -p.tx);
+    d.scale.set(p.w * 2 - 0.4, 2.7, 1);
+  });
+  if (panes) {
+    panes.receiveShadow = false;
+    panes.renderOrder = 2;
+    anim.push(() => (panes.visible = !!M.lit));
+  }
+
   root.traverse((o) => {
     const m = o.material;
     if (o.name.startsWith("Fuji")) m.userData.far = true;

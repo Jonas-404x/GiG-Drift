@@ -1,5 +1,7 @@
 /* Strecken-Grafik: Fahrbahn, Leitplanken, Stadt bzw. Bergpass, Himmel, Licht.
    Die Physik ist flach; Höhe ist nur Optik und kommt überall aus height(). */
+import { addClouds, tintClouds } from "./clouds.js";
+import { addGlass } from "./glass.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildYard } from "./yard.js";
@@ -388,6 +390,8 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
 
   // Himmel
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), new THREE.MeshBasicMaterial({ map: skyTexture(M), side: THREE.BackSide, fog: false, depthWrite: false }));
+  const clouds = q > 0 && !potato ? addClouds(sky.material) : null;
+  if (clouds) tintClouds(clouds, M), anim.push((t) => (clouds.uTime.value = t));
   sky.renderOrder = -10;
   sky.frustumCulled = false;
   root.add(sky);
@@ -894,6 +898,8 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
       });
       return out;
     };
+    const glass = [], wet = (L) => (track.lot?.city ? 0.75 * (L.night || 0) + (L.lit ? 0.25 : 0) : 0);
+    scene.userData.wet = wet(M);
     /* Uhrzeit umstellen, auch mitten in der Fahrt. -1 = wie die Strecke gedacht ist */
     const setTime = (hour) => {
       G ??= gather();
@@ -901,6 +907,9 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
       Object.assign(M, L);
       sky.material.map.dispose();
       sky.material.map = skyTexture(L);
+      if (clouds) tintClouds(clouds, L);
+      scene.userData.wet = wet(L);
+      for (const g of glass) g.uDay.value = on ? 0 : 1;
       scene.fog.color.set(L.fog);
       scene.fog.density = potato ? Math.max(L.density, 0.0052) : L.density;
       hemi.color.set(L.hemi[0]);
@@ -927,6 +936,11 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
       if (M.sea) M.sea.value = L.amb;
       return L;
     };
+    // Wände mit eigenem Leuchtbild haben Fenster
+    if (q > 0 && !potato) root.traverse((o) => {
+      const m = o.material;
+      if (m?.isMeshStandardMaterial && m.emissiveMap && m.emissiveMap !== m.map && !m.userData.glass) glass.push((m.userData.glass = addGlass(m)));
+    });
     if (hour >= 0) setTime(hour);
     return {
       root, H, cones, mood: M, follow, road, setTime,

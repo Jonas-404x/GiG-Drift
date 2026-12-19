@@ -4,6 +4,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { Pass } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { CornerShade } from "./ao.js";
 
 class ViewsPass extends Pass {
   constructor(gfx) {
@@ -78,9 +79,16 @@ export class Gfx {
     this.composer?.dispose();
     this.composer = null;
     if (this.q > 0) {
-      const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false });
+      const deep = this.q > 1, t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: deep ? 4 : 2, stencilBuffer: true, resolveDepthBuffer: deep, resolveStencilBuffer: false });
+      // Nur auf Hoch: die Tiefe wird zum Bild, daraus entstehen die Schatten in den Ecken
+      if (deep) {
+        t.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type);
+        t.depthTexture.format = THREE.DepthStencilFormat;
+      }
       this.composer = new EffectComposer(this.renderer, t);
       this.composer.addPass(new ViewsPass(this));
+      const corner = (this.corner = deep ? new CornerShade(this) : null);
+      if (corner) this.composer.addPass(corner);
       const out = (this.out = new OutputPass()), bloom = this.opt.bloom && new SoftBloom(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25);
       if (bloom) {
         this.composer.addPass(bloom);
@@ -90,6 +98,18 @@ export class Gfx {
       /* Farbstimmung wie auf Film: etwas mehr Kontrast und Farbe, kühle Schatten, warme Lichter, dunklere Ecken.
          Ein Hauch Rauschen verhindert Streifen im Himmel. */
       out.uniforms.uEdge = { value: 0 };
+      if (corner) {
+        out.uniforms.tAo = { get value() { return corner.map; } };
+        out.uniforms.tWet = { get value() { return corner.wet; } };
+        out.uniforms.uWet = { get value() { return corner.damp ? 1 : 0; } };
+        out.uniforms.uAo = { get value() { return corner.on ? 1 : 0; } };
+        // Was selbst leuchtet oder grell glänzt, wird nicht abgedunkelt
+        out.material.fragmentShader = out.material.fragmentShader.replace("varying vec2 vUv;", "uniform sampler2D tAo, tWet;\n uniform float uAo, uWet;\n varying vec2 vUv;").replace("gl_FragColor = texture2D( tDiffuse, vUv )", `vec4 raw = texture2D( tDiffuse, vUv );
+          float dark = mix( 1., texture2D( tAo, vUv ).x, uAo * ( 1. - smoothstep( .9, 2.2, max( raw.r, max( raw.g, raw.b ) ) ) ) );
+          raw.rgb *= mix( vec3( dark ), vec3( 1. ), vec3( .1, .12, .18 ) );
+          if ( uWet > 0. ) raw.rgb += texture2D( tWet, vUv ).rgb;
+          gl_FragColor = raw`);
+      }
       const fs = out.material.fragmentShader, end = fs.lastIndexOf("}");
       out.material.fragmentShader = fs.slice(0, end).replace("varying vec2 vUv;", "uniform float uEdge;\n varying vec2 vUv;") + `
         vec3 g = gl_FragColor.rgb;

@@ -335,7 +335,7 @@ function pin(g, x, y, r) {
   g.fill();
   g.restore();
 }
-const bright = (hex) => {
+export const bright = (hex) => {
   // Dunkle Lacke wären auf der Karte unsichtbar
   const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255], l = Math.max(...c);
   return `rgb(${c.map((v) => Math.round(l < 120 ? v + 120 - l * 0.4 : v)).join()})`;
