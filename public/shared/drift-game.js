@@ -2,9 +2,9 @@
    Freies Driften: kein Ziel, keine Runden. Wer will, sammelt Drift-Punkte. Einsteigen geht jederzeit (join/leave).
    Dieselbe Datei läuft im Browser (Einzelspieler, Splitscreen) und auf dem Server (online). */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"), require("./drift-traffic.js"), require("./drift-parked.js"));
-  else root.GiGDriftGame = factory(root.GiGDriftPhysics, root.GiGDriftTraffic, root.GiGDriftParked);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (P, TR, PK) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"), require("./drift-traffic.js"), require("./drift-parked.js"), require("./drift-damage.js"));
+  else root.GiGDriftGame = factory(root.GiGDriftPhysics, root.GiGDriftTraffic, root.GiGDriftParked, root.GiGDriftDamage);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (P, TR, PK, DMG) {
   "use strict";
   const { clamp, wrap } = P;
   const MAX = 8;
@@ -144,6 +144,8 @@
       bestDrift: 0,
       stuck: 0,
       reverseFor: 0,
+      dents: [], // Schäden, siehe drift-damage.js
+      fresh: 0, // so viele Pakete lang schickt der Server die Schäden noch mit
       li: 1, // Schalter für Licht, Blinker, Blitzer, Hupe als Bits, siehe drift-tune.js
     });
   }
@@ -182,6 +184,11 @@
     }
   }
 
+  const mend = (p) => {
+    p.dents = [];
+    p.fresh = 12;
+  };
+
   const game = {
     title: "GIG-DRIFT",
     icon: "02",
@@ -189,7 +196,7 @@
     category: "Skill",
     difficulty: "Racing",
     description: "Freies Driften mit echten JDM-Autos. Heck anreißen, gegenlenken, Winkel halten.",
-    controls: "W A S D oder Pfeile · Leertaste Handbremse · Shift Nitro · W+S Burnout · R Kamera · T zurücksetzen",
+    controls: "W A S D oder Pfeile · Leertaste Handbremse · Shift Nitro · W+S Burnout · R Kamera · T zurücksetzen · J reparieren",
     BOTS,
     BOT_CARS,
     MAX,
@@ -204,7 +211,7 @@
         bots = city ? 0 : Math.min(num(s.bots, 0, 7, 0), MAX - ids.length),
         // Dieselbe Zahl bestimmt bei allen, wo heute Autos parken
         parked = city ? (Number.isInteger(options.seed) ? options.seed : (startsAt % 99991) + 1) : null,
-        g = { track: PK.over(trackOf(s.track), parked ?? NaN), parked, level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, looks: options.looks || {}, startsAt, players: {} };
+        g = { track: PK.over(trackOf(s.track), parked ?? NaN), parked, level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, damage: s.damage !== false, looks: options.looks || {}, startsAt, players: {} };
       const all = [...ids, ...Array.from({ length: bots }, (_, i) => "bot:" + (i + 1))];
       all.forEach((id, i) => (g.players[id] = driver(g, i, startsAt, carOf(id, g.looks[id]))));
       if (city && num(s.traffic, 0, 3, 2)) g.traffic = TR.create(city, num(s.traffic, 0, 3, 2), (startsAt % 99991) + 1);
@@ -230,11 +237,15 @@
     },
     // Endlich, weil GiG ein Ende erwartet; eine Stunde reicht zum Rumfahren
     duration: () => 3600,
-    meta: (g) => ({ track: g.track.id, parked: g.parked, level: g.level, collisions: g.collisions, looks: g.looks }),
+    meta: (g) => ({ track: g.track.id, parked: g.parked, level: g.level, collisions: g.collisions, damage: g.damage, looks: g.looks }),
     input(g, id, input, now) {
       const p = g.players[id];
       if (p && input.action === "lights" && Number.isInteger(input.value) && input.value >= 0 && input.value < 128) {
         p.li = input.value;
+        return true;
+      }
+      if (p && input.action === "repair") {
+        if (p.dents.length) mend(p);
         return true;
       }
       if (!p || input.action !== "reset" || now < g.startsAt || now - p.resetAt < 1500) return false;
@@ -281,20 +292,31 @@
       if (g.collisions)
         for (let i = 0; i < on.length; i++)
           for (let j = i + 1; j < on.length; j++) P.collide(on[i], on[j]);
+      if (g.damage)
+        for (const p of Object.values(g.players)) {
+          if (!p.knock) continue;
+          const now = DMG.add(p.dents, p.knock);
+          p.knock = null;
+          if (now !== p.dents) (p.dents = now), (p.fresh = 12);
+        }
       return false;
     },
     view(g) {
-      const players = {},
+      // Schäden ändern sich selten: gleich nach einem Treffer, sonst nur ab und zu für alle, die dazukommen
+      const all = (g.shown = (g.shown || 0) + 1) % 20 === 1, players = {},
         r2 = (v) => Math.round(v * 100) / 100,
         r4 = (v) => Math.round(v * 1e4) / 1e4;
-      for (const [id, p] of Object.entries(g.players))
+      for (const [id, p] of Object.entries(g.players)) {
         players[id] = {
           car: p.car, x: r4(p.x), z: r4(p.z), heading: r4(p.heading), vx: r4(p.vx), vz: r4(p.vz), yaw: r4(p.yaw), steer: r4(p.steer), wheel: r2(p.wheel),
           gear: p.gear, rpm: Math.round(p.rpm), ax: r2(p.ax), ay: r2(p.ay), speed: r2(p.speed), slip: r4(p.slip), drifting: r2(p.drifting), spin: r2(p.spin),
           off: r2(p.off), brake: r2(p.brake), nitro: r4(p.nitro), boosting: r2(p.boosting), shiftAt: p.shiftAt, ti: p.ti, loose: r2(p.loose), link: r2(p.link), side: p.side, don: r4(p.don),
           li: p.li, slot: p.slot, resetAt: p.resetAt, hitAt: p.hitAt, lastSeq: p.lastSeq,
           score: p.score, chain: Math.round(p.chain), mult: p.mult, bank: p.bank, bankAt: p.bankAt, lostAt: p.lostAt, bestDrift: p.bestDrift,
+          ...((all || p.fresh > 0) && { dents: p.dents }),
         };
+        if (p.fresh > 0) p.fresh--;
+      }
       // Verkehr reicht seltener: dazwischen rollt er im Browser auf seiner Spur weiter
       const traffic = g.traffic && (g.sent = (g.sent || 0) + 1) % 3 === 1 ? TR.pack(g.traffic) : undefined;
       return traffic ? { players, traffic } : { players };

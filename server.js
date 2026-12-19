@@ -32,6 +32,7 @@ function cleanSettings(s, prev, humans) {
     level: num(s.level, 0, 2, prev.level),
     traffic: num(s.traffic, 0, 3, prev.traffic),
     collisions: typeof s.collisions === "boolean" ? s.collisions : prev.collisions,
+    damage: typeof s.damage === "boolean" ? s.damage : prev.damage,
   };
 }
 
@@ -198,7 +199,7 @@ function createServer() {
       let c;
       do c = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
       while (rooms.has(c));
-      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, 1), players: new Map(), round: null };
+      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "city", bots: 3, level: 1, traffic: 2, collisions: true, damage: true }, 1), players: new Map(), round: null };
       rooms.set(c, room);
       return enter(room, d, now);
     });

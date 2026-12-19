@@ -16,6 +16,8 @@ import { Shop } from "./shop.js";
 import { parked } from "./zone.js";
 import { Bay } from "./bay.js";
 import { icon } from "./icons.js";
+import { Debris } from "./crash.js";
+import { MAPS, keyName } from "./input.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
 const LAYOUT = {
@@ -137,6 +139,7 @@ class ChaseCam {
   }
 }
 
+const DUST = [0.5, 0.46, 0.42], SOOT = [0.12, 0.11, 0.11];
 export class Race {
   /* opts: gfx, root (Element für die Anzeige), session, input, devices{id:device}, camera, base, best, help, onbest(v), oncamera(m), onload(0…1), onhold(), opt (Einstellungen, siehe options.js) */
   constructor(opts) {
@@ -201,6 +204,8 @@ export class Race {
   /* Werkstatt: wer in Kita Works in der Arbeitszone steht, kann umbauen */
   enterShop(v) {
     if (this.shop || !v.ready) return;
+    // In der Werkstatt wird zuerst repariert
+    this.session.repair(v.id);
     this.shop = new Shop(this, v);
     this.onshop?.(this.views.indexOf(v));
   }
@@ -222,6 +227,45 @@ export class Race {
       v.box.append(b);
     }
     v.offer.classList.toggle("on", on);
+  }
+  /* Neue Schäden: Funken, Splitter und Krach an der Stelle, an der es wirklich passiert ist */
+  smash(id, car, s, g, dt) {
+    const me = this.session.humans.includes(id), sh = Math.sin(s.heading), ch = Math.cos(s.heading), at = (x, z) => [s.x + ch * x + sh * z, s.z - sh * x + ch * z];
+    for (const { d, more } of car.crash.set(s.dents)) {
+      const [x, z] = at(d[0] / 100, d[1] / 100), a = (d[2] * Math.PI) / 180 + s.heading, v = clamp(more / 90, 0.4, 3.2), big = d[3] > 150;
+      this.fx.sparks(x, g.y + 0.5, z, Math.round(8 + v * 9), Math.sin(a), Math.cos(a), 2 + v);
+      if (more > 45) this.debris.burst(x, g.y + 0.6, z, s.vx * 0.3 + Math.sin(a) * v, s.vz * 0.3 + Math.cos(a) * v, Math.round(6 + v * 9), [car.look.paint, "#141416", big ? "#cfdde0" : "#141416", car.look.paint, "#8b8e92"], g.y);
+      for (let i = 0; i < v * 3; i++) this.fx.puff(x, g.y + 0.5, z, (Math.random() - 0.5) * 2, 0.4, (Math.random() - 0.5) * 2, 0.5, 0.9, 0.7, DUST);
+      this.sounds.get(id)?.cs.crunch?.(clamp(more / 260, 0.15, 1), big);
+      if (me) this.views.find((e) => e.id === id)?.fix?.show();
+    }
+    // Kühler undicht: Dampf aus dem Motorraum, bei schwerem Schaden dunkler Rauch
+    const hot = car.crash.front;
+    if (hot > 0.2 && dt && (car.steam = (car.steam || 0) - dt) < 0) {
+      car.steam = hot > 0.32 ? 0.07 : 0.16;
+      const [x, z] = at((Math.random() - 0.5) * 0.7, car.model.id === "lp770" ? 1.7 : 1.45);
+      this.fx.puff(x, g.y + 0.85, z, s.vx * 0.6 + (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.6, s.vz * 0.6 + (Math.random() - 0.5) * 0.4, 0.28 + hot * 0.5, 1.1 + hot * 1.6, 0.9, hot > 0.36 ? SOOT : null);
+    }
+  }
+  /* Kleiner Hinweis nach einem Schaden: verrät die Taste und lässt sich auch antippen */
+  fixer(v) {
+    const d = this.devices[v.id] || "", b = document.createElement("button"), key = d.startsWith("pad") ? "Y halten" : MAPS[d]?.repair?.[0] ? keyName(MAPS[d].repair[0]) : "";
+    let t = 0, on = false;
+    b.className = "h-fix";
+    b.type = "button";
+    b.tabIndex = -1;
+    b.innerHTML = `${icon("wrench")}<span>Reparieren</span>${key ? `<kbd>${key}</kbd>` : ""}`;
+    b.addEventListener("click", () => this.mend(v));
+    v.box.append(b);
+    const set = (want) => on !== want && b.classList.toggle("on", (on = want));
+    v.fix = { show: () => (t = 8), step: (dt, s) => ((t -= dt), set(t > 0 && !!s.dents?.length && !this.shop && !v.ready)) };
+  }
+  mend(v) {
+    const s = this.session.cars.get(v.id);
+    if (!s?.dents?.length) return;
+    this.session.repair(v.id);
+    audio.playUi("repair");
+    v.hud.note("Wie neu", 1400);
   }
   // Online steigen Leute während der Fahrt ein und aus
   crew() {
@@ -258,6 +302,7 @@ export class Race {
     await pause();
     if (this.dead) return;
     this.fx = new Effects(scene, this.world.mood, q, this.opt?.smoke ?? 1);
+    this.debris = new Debris(scene);
     if (S.track.lot?.city) {
       this.curbside = (S.track.parked || []).filter((p) => !p.tuner);
       this.lots = new Parked(scene, S.track.parked || [], q, this.potato);
@@ -298,6 +343,7 @@ export class Race {
         },
       };
     });
+    this.views.forEach((v) => this.fixer(v));
     this.step(0, true);
     this.gfx.views = this.views;
     this.onload?.(0.88);
@@ -421,6 +467,7 @@ export class Race {
         v.back = false;
       }
       if (c.reset && S.now() >= S.startsAt) S.reset(v.id);
+      if (c.repair && !this.shop) this.mend(v);
       const was = v.told ?? LIGHT.head, w = c.sw;
       if (w.light) v.li ^= LIGHT.head;
       if (w.high) v.li = (v.li ^ LIGHT.high) | LIGHT.head;
@@ -452,6 +499,7 @@ export class Race {
       // Eigene Schalter sofort zeigen, nicht erst nach der Antwort des Servers
       const own = this.views.find((v) => v.id === id);
       if (own) (s.li = own.li), (car.seen = own.cam.mode === 3), (car.hand = !!controls[id]?.drift);
+      this.smash(id, car, s, g, dt);
       car.update(s, dt, g);
       list.push({ id, s, g, car, look: car.entry.look, c: controls[id] || { throttle: s.brake > 0.1 ? -s.brake : s.ax > 0.6 ? 1 : 0.3 } });
     }
@@ -461,10 +509,12 @@ export class Race {
         this.sound(id, s, c, dt, Math.min(...S.humans.map((h) => Math.hypot(S.cars.get(h).x - s.x, S.cars.get(h).z - s.z))));
       }
     this.fx.update(dt);
+    this.debris.update(dt);
     for (const v of this.views) {
       const e = list.find((l) => l.id === v.id);
       if (!e) continue;
       this.offerShop(v, e.s);
+      v.fix.step(dt, e.s);
       v.cam.update(e.s, dt, e.g, (S.startsAt - now) / 1000, v.back, v.look, e.car);
       if (dt && (Math.abs(e.s.slip) > 0.2 && e.s.speed > 6 || e.s.hit > 2 || (e.s.brake > 0.9 && e.s.wheel > 7 && e.s.speed < 4)) && (v.rum = (v.rum || 0) - dt) < 0) (v.rum = 0.1), this.input.rumble(this.devices[v.id] || "none", e.s.hit > 2 ? 0.9 : 0.08, e.s.hit > 2 ? 0.8 : 0.18 + Math.abs(e.s.slip) * 0.25);
       v.hud.update(dt, e.s, list, v.camera, (o) => {
@@ -570,6 +620,7 @@ export class Race {
     for (const v of this.views) (v.hud.dispose(), v.box.remove());
     this.fx?.dispose();
     this.cones?.dispose();
+    this.debris?.dispose();
     this.bay?.dispose();
     this.traffic?.dispose();
     this.lots?.dispose();

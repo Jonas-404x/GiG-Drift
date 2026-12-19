@@ -4,9 +4,9 @@
    Achsen: vorwärts = (sin h, cos h) in (x, z). Links = (cos h, -sin h). heading wächst nach links.
    Eingabe: axis -1 links … +1 rechts, throttle -1 Bremse … +1 Gas, drift = Handbremse, tilt > 0.5 = Nitro, tilt < -0.5 = Burnout (Gas und Bremse zugleich). */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.GiGDriftPhysics = factory();
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-damage.js"));
+  else root.GiGDriftPhysics = factory(root.GiGDriftDamage);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (DMG) {
   "use strict";
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -290,6 +290,7 @@
       burn = (c.tilt || 0) < -0.5 && throttleIn > 0.3,
       assist = opt && opt.assist != null ? opt.assist : 1,
       boost = opt && opt.catchup ? opt.catchup : 0;
+    p.knock = null;
     const road = nearest(track, p.x, p.z, p.ti);
     p.ti = road.index;
     const edge = track.width / 2;
@@ -500,10 +501,11 @@
   }
 
   /* Stoß an einem Punkt relativ zum Schwerpunkt; (nx, nz) zeigt von der Wand weg */
-  function bounce(p, C, rx, rz, nx, nz) {
+  function bounce(p, C, rx, rz, nx, nz, thin) {
     const pvx = p.vx + p.yaw * rz, pvz = p.vz - p.yaw * rx,
       vn = pvx * nx + pvz * nz;
     if (vn >= 0) return 0;
+    DMG.knock(p, -vn, rx, rz, nx, nz, thin);
     // Moment um die Hochachse (heading wächst von +z nach +x)
     const arm = rz * nx - rx * nz,
       j = (-(1.22) * vn) / (1 / C.mass + (arm * arm) / C.izz);
@@ -546,14 +548,14 @@
     let hit = 0;
     for (const o of [-1.28, 0, 1.28]) {
       const rx = Math.sin(p.heading) * o, rz = Math.cos(p.heading) * o;
-      const push = (nx, nz, over) => {
+      const push = (nx, nz, over, thin) => {
         p.x += nx * over;
         p.z += nz * over;
-        hit = Math.max(hit, bounce(p, C, rx - nx * R, rz - nz * R, nx, nz));
+        hit = Math.max(hit, bounce(p, C, rx - nx * R, rz - nz * R, nx, nz, thin));
       };
       for (const [ix, iz, r] of rounds) {
         const x = p.x + rx - ix, z = p.z + rz - iz, d = Math.hypot(x, z) || 1e-4;
-        if (d < r + R) push(x / d, z / d, r + R - d);
+        if (d < r + R) push(x / d, z / d, r + R - d, r < 1.2);
       }
       if (track.lot.city?.contact) {
         track.lot.city.contact(p.x + rx, p.z + rz, R, push);
@@ -604,6 +606,9 @@
     b.z += nz * push;
     const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
     if (vn <= 0) return 0;
+    // Beide Autos geben nach: jedes bekommt seinen Teil
+    DMG.knock(a, vn * 0.75, Math.sin(a.heading) * i + nx * R, Math.cos(a.heading) * i + nz * R, -nx, -nz, 1);
+    DMG.knock(b, vn * 0.75, Math.sin(b.heading) * j - nx * R, Math.cos(b.heading) * j - nz * R, nx, nz, 1);
     const J = vn * 0.6;
     a.vx -= nx * J;
     a.vz -= nz * J;

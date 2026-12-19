@@ -3,7 +3,7 @@
    OnlineSession zeigt den Server-Stand, sagt das eigene Auto voraus und gleicht sanft ab
 
    Schnittstelle: track, meta, roster[{id,name,look,bot}], humans[id], startsAt, now(), phase, info(id),
-   cars Map id -> Zustand, update(dt, controls{id:…}), reset(id), lights(id, bits).
+   cars Map id -> Zustand, update(dt, controls{id:…}), reset(id), repair(id), lights(id, bits).
    traffic = Verkehrsautos [{id,x,z,heading,v,flags}], leer außerhalb der Stadt.
    roster und cars können sich während der Fahrt ändern (online steigen Leute ein und aus). */
 import { BOT_LOOKS } from "./car.js";
@@ -46,6 +46,14 @@ export class LocalSession {
   }
   reset(id) {
     G.input(this.state, id, { action: "reset" }, this.clock);
+  }
+  repair(id) {
+    G.input(this.state, id, { action: "repair" }, this.clock);
+  }
+  /* Schadensmodell während der Fahrt an- und ausschalten; aus macht alle Autos heil */
+  setDamage(on) {
+    this.state.damage = this.meta.damage = on;
+    if (!on) for (const id in this.state.players) this.repair(id);
   }
   lights(id, value) {
     G.input(this.state, id, { action: "lights", value }, this.clock);
@@ -231,6 +239,9 @@ export class OnlineSession {
   }
   reset(id) {
     this.net.socket.emit("input", { roundId: this.round.id, action: "reset", n: seatOf(id) });
+  }
+  repair(id) {
+    this.net.socket.emit("input", { roundId: this.round.id, action: "repair", n: seatOf(id) });
   }
   lights(id, value) {
     this.net.socket.emit("input", { roundId: this.round.id, action: "lights", value, n: seatOf(id) });

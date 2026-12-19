@@ -571,7 +571,7 @@ function buildMidori(){
       const dx=x-p.x,dz=z-p.z;
       if(p.r){
         const h=Math.hypot(dx,dz);
-        if(h<R+p.r)push(h?dx/h:1,h?dz/h:0,R+p.r-h);
+        if(h<R+p.r)push(h?dx/h:1,h?dz/h:0,R+p.r-h,p.r<1.2);
         continue;
       }
       if(p.garage){for(const f of p.garage.colliders)hitRect(f,x,z,R,push);continue}

@@ -66,7 +66,7 @@
         if (d > 1e-4) (deep = R - d), (nf /= d), (nl /= d);
         else if (hl - Math.abs(f) < hw - Math.abs(l)) (deep = R + hl - Math.abs(f)), (nf = Math.sign(f) || 1), (nl = 0);
         else (deep = R + hw - Math.abs(l)), (nl = Math.sign(l) || 1), (nf = 0);
-        push(nf * p.sin + nl * p.cos, nf * p.cos - nl * p.sin, deep);
+        push(nf * p.sin + nl * p.cos, nf * p.cos - nl * p.sin, deep, 1);
       }
     };
     return { ...track, parked, lot: { ...track.lot, city: { ...city, contact } } };

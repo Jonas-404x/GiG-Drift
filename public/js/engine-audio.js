@@ -233,6 +233,7 @@ export class AudioSystem {
     if (type === 'click') beep(1800, 0, 0.04, 0.06, 'triangle');
     else if (type === 'countdown') beep(600, 0, 0.25, 0.3);
     else if (type === 'go') beep(1200, 0, 0.7, 0.35);
+    else if (type === 'repair') { beep(520, 0, 0.07, 0.16, 'square'); beep(520, 0.1, 0.07, 0.16, 'square'); beep(1040, 0.22, 0.35, 0.16); }
     else if (type === 'lap') { beep(880, 0, 0.18, 0.2); beep(1320, 0.12, 0.3, 0.2); }
     else if (type === 'finish') { beep(660, 0, 0.25, 0.22); beep(880, 0.15, 0.25, 0.22); beep(1320, 0.3, 0.6, 0.25); }
   }
@@ -514,6 +515,20 @@ export class CarSound {
     const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700;
     const g2 = c.createGain(); g2.gain.setValueAtTime(0.5 * strength, t); g2.gain.exponentialRampToValueAtTime(0.0005, t + 0.25);
     src.connect(f).connect(g2).connect(this.fxMix); src.start(t, Math.random()); src.stop(t + 0.3);
+  }
+
+  /** Blech knautscht: dumpfer Schlag, Knirschen in kurzen Schüben, bei schweren Treffern splittert Glas */
+  crunch(k, glass) {
+    const c = this.c, t = c.currentTime;
+    this.thump(0.5 + k * 0.5);
+    const hit = (at, freq, q, vol, len, type = 'bandpass') => {
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = this.sys.noise; f.type = type; f.frequency.value = freq; f.Q.value = q;
+      g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.0006, at + len);
+      s.connect(f).connect(g).connect(this.fxMix); s.start(at, Math.random()); s.stop(at + len + 0.02);
+    };
+    for (let i = 0, at = t; i < 5 + k * 9; i++) { hit(at, 340 + Math.random() * 1500, 2.2, 0.75 * k * (1 - i / 18), 0.05 + Math.random() * 0.09); at += 0.012 + Math.random() * 0.035; }
+    if (glass) for (let i = 0, at = t + 0.05; i < 16; i++) { hit(at, 3600 + Math.random() * 5200, 11, 0.34 * k * (1 - i / 20), 0.05 + Math.random() * 0.12); at += 0.008 + Math.random() * 0.045; }
   }
 
   setVolume(v) { this.set(this.out.gain, Math.max(0, v), 0.05); }

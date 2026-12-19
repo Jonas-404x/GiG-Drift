@@ -57,7 +57,7 @@ load.set(0.2, "Garage wird geöffnet");
 
 /* ---------- gespeicherte Auswahl ---------- */
 const KEY = "gig-drift-2";
-const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, best: {}, players: 2, here: 1, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
+const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, traffic: 2, collisions: true, damage: true }, best: {}, players: 2, here: 1, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
 try {
   const s = JSON.parse(localStorage.getItem(KEY) || "{}");
   for (const k of Object.keys(save)) if (s[k] && typeof s[k] === typeof save[k]) save[k] = Array.isArray(save[k]) || typeof save[k] !== "object" ? s[k] : { ...save[k], ...s[k] };
@@ -212,13 +212,13 @@ const cap = (a, map) => `<kbd${["hand", "nitro"].includes(a) && map === "solo" ?
 /* Tastenübersicht: Fahrtasten wie auf der Tastatur angeordnet, der Rest daneben */
 const keyCard = (map = "solo", title = "Steuerung") => `<div class="keycard"><h2>${title}</h2><div class="drive"><div class="cross">${cap("gas", map)}${cap("left", map)}${cap("brake", map)}${cap("right", map)}</div><dl>
   <div><dt>${cap("hand", map)}</dt><dd>Handbremse</dd></div><div><dt>${cap("nitro", map)}</dt><dd>Nitro</dd></div><div><dt>${cap("gas", map)}${cap("brake", map)}</dt><dd>Burnout</dd></div></dl></div>
-  <dl class="more">${[["cam", "Ansicht"], ["center", "Kamera mittig"], ["reset", "Zurücksetzen"], ["light", "Licht"], ["strobe", "Blitzer"], ["neon", "Unterboden"], ["horn", "Hupe"], ["hazard", "Warnblinker"]].map(([a, n]) => `<div><dt>${cap(a, map)}</dt><dd>${n}</dd></div>`).join("")}</dl></div>`;
+  <dl class="more">${[["cam", "Ansicht"], ["center", "Kamera mittig"], ["reset", "Zurücksetzen"], ["repair", "Reparieren"], ["light", "Licht"], ["strobe", "Blitzer"], ["neon", "Unterboden"], ["horn", "Hupe"], ["hazard", "Warnblinker"]].map(([a, n]) => `<div><dt>${cap(a, map)}</dt><dd>${n}</dd></div>`).join("")}</dl></div>`;
 function driveSettings(d, maxBots) {
   return `<div class="tracks" role="radiogroup" aria-label="Strecke">${Object.values(P.TRACKS).map((t) => `
       <button class="track ${t.mood}" role="radio" aria-checked="${t.id === d.track}" data-act="track" data-v="${t.id}">
         <svg viewBox="0 0 150 92" aria-hidden="true"${t.lot?.city ? ' class="net"' : ""}><path d="${trackPath(G.trackOf(t.id), 150, 92)}"/></svg>
         <b>${t.name}</b><small>${t.size || (G.trackOf(t.id).length / 1000).toFixed(1).replace(".", ",") + " km"}</small><span lang="ja" aria-hidden="true">${t.kanji}</span></button>`).join("")}</div>
-    <div class="rows">${P.TRACKS[d.track].lot?.city ? stepper("Verkehr", "traffic", FLOW[d.traffic ?? 2]) : stepper("Bots", "bots", Math.min(d.bots, maxBots)) + (d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : "")}</div>`;
+    <div class="rows">${P.TRACKS[d.track].lot?.city ? stepper("Verkehr", "traffic", FLOW[d.traffic ?? 2]) : stepper("Bots", "bots", Math.min(d.bots, maxBots)) + (d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : "")}${toggle("Schadensmodell", "damage", d.damage !== false)}</div>`;
 }
 /* Eine Zeile der Einstellungen; was erst ab der nächsten Runde gilt, fehlt während der Fahrt */
 function optRow([k, label, type, ...a]) {
@@ -239,8 +239,8 @@ function optRow([k, label, type, ...a]) {
 const bindRows = () => `<h2>Tasten</h2>${tabs([["solo", "Allein und online"], ["p1", "Splitscreen links"], ["p2", "Splitscreen rechts"]], bindSet, "bindset")}
   <div class="rows">${ACTIONS.map(([a, n]) => `<button class="row bind" data-act="bind" data-v="${a}"${waiting === a ? ' data-wait=""' : ""}><span>${n}</span>${waiting === a ? "<em>Taste drücken</em>" : `<em>${MAPS[bindSet][a].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join(" ") || "Nicht belegt"}</em>`}</button>`).join("")}</div>
   <button class="row solo" data-act="unbind"><span>Tasten auf Standard setzen</span></button>
-  <p class="keys">Gamepad: <kbd>RT</kbd> Gas, <kbd>LT</kbd> Bremse, <kbd>A</kbd> Handbremse, <kbd>X</kbd> Nitro, <kbd>B</kbd> Kamera, <kbd>Y</kbd> zurücksetzen, rechter Stick umsehen, Steuerkreuz oben Blitzer, unten Licht</p>`;
-const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Autos berühren sich", "collide", save.drift.collisions)}<button class="row" data-act="resetopt"><span>Alle Einstellungen zurücksetzen</span></button></div>
+  <p class="keys">Gamepad: <kbd>RT</kbd> Gas, <kbd>LT</kbd> Bremse, <kbd>A</kbd> Handbremse, <kbd>X</kbd> Nitro, <kbd>B</kbd> Kamera, <kbd>Y</kbd> zurücksetzen, <kbd>Y</kbd> halten repariert, rechter Stick umsehen, Steuerkreuz oben Blitzer, unten Licht</p>`;
+const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Autos berühren sich", "collide", save.drift.collisions)}${net.room || race?.session.online ? "" : toggle("Schadensmodell", "damage", save.drift.damage !== false)}<button class="row" data-act="resetopt"><span>Alle Einstellungen zurücksetzen</span></button></div>
   <h2>Autos und Felgen</h2><div class="credits">${CREDITS.map(([t, by, url]) => `<p><a href="https://sketchfab.com/3d-models/${url}" target="_blank" rel="noopener">${esc(t)}</a> von ${esc(by)}</p>`).join("")}<p>Lizenz <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>, für das Spiel verändert. Namen und Marken gehören ihren Inhabern.</p></div>
   <h2>Klang</h2><div class="credits"><p>Reifen nach Aufnahmen von audible-edge (<a href="https://freesound.org/people/audible-edge/" target="_blank" rel="noopener">Freesound</a>, CC0)</p><p>Auspuffraum aus engine-sim, © 2022 AngeTheGreat (Ange Yaghi), <a href="audio/CREDITS.md" target="_blank" rel="noopener">MIT-Lizenz</a></p></div>`;
 
@@ -725,6 +725,11 @@ const ACT = {
   who: (b) => {
     who = +b.dataset.v;
     show(screen);
+  },
+  damage: () => {
+    const on = (online() ? net.room.settings : save.drift).damage === false;
+    if (race && !race.session.online) race.session.setDamage(on);
+    change({ damage: on });
   },
   collide: () => change({ collisions: !save.drift.collisions }),
   // Autos

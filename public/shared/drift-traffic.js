@@ -3,9 +3,9 @@
    falls es ausweicht oder angefahren wurde. So bleibt es immer auf der Straße und braucht online nur ein paar Zahlen.
    Positiver seitlicher Versatz heißt nach links, also vom Gegenverkehr weg. */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./midori-net.js"));
-  else root.GiGDriftTraffic = factory(root.MidoriNet);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (NET) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./midori-net.js"), require("./drift-damage.js"));
+  else root.GiGDriftTraffic = factory(root.MidoriNet, root.GiGDriftDamage);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (NET, DMG) {
   "use strict";
   const { sin, cos, hypot, min, max, abs, sqrt, atan2, exp, sign, floor, PI } = Math;
   const clamp = (v, a, b) => max(a, min(b, v)), wrap = (a) => a - PI * 2 * Math.round(a / (PI * 2));
@@ -502,6 +502,7 @@
     }
     const loose = c.loose || c.stall > 0, cvx = loose ? c.vx : fx * c.v, cvz = loose ? c.vz : fz * c.v, vn = (p.vx - cvx) * nx + (p.vz - cvz) * nz;
     if (vn >= 0) return 0;
+    DMG.knock(p, -vn * clamp(0.45 + m * 0.2, 0.6, 1), sin(p.heading) * i - nx * R, cos(p.heading) * i - nz * R, nx, nz, 1);
     const J = (-vn * 1.12 * M * m) / (M + m);
     p.vx += (nx * J) / M;
     p.vz += (nz * J) / M;

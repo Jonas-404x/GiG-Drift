@@ -14,6 +14,7 @@ import { livery, dropLivery, wrapPaint } from "./livery.js";
 import { steerWheel } from "./steer.js";
 import { sidewall } from "./decals.js";
 import { splitStock } from "./stock.js";
+import { Crash, crackGlass, crackUniform, hurtPaint } from "./crash.js";
 const TUNE = window.GiGDriftTune, { LIGHT } = TUNE, { clamp, degToRad } = THREE.MathUtils;
 
 export const PAINTS = [
@@ -50,7 +51,7 @@ function lampMaterial(src, uni, { white, gain = 1, head, beam = 1 }, shift, kind
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni, { uWhite: { value: white }, uGain: { value: gain }, uShift: { value: shift }, uFront: { value: new THREE.Vector2(...[[1, 1], [1, 0], [0.12, 1]][kind]) }, uBeam: { value: head ? head[src.name.replace(/\.\d+$/, "")] ?? 1 : kind === 1 ? beam : 1 } });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uShift; varying vec2 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=vec2(position.x,position.z+uShift);");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec2 uFront; uniform vec3 uHeadC; uniform float uBeam,uTail,uHead,uWhite,uGain,uRev,uSmoke; uniform vec2 uTurn; uniform vec3 uFlashL,uFlashR; varying vec2 vAt;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec2 uFront; uniform vec3 uHeadC; uniform float uBeam,uTail,uHead,uWhite,uGain,uRev,uSmoke; uniform vec2 uTurn; uniform vec4 uLive; uniform vec3 uFlashL,uFlashR; varying vec2 vAt;")
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         { vec3 c=diffuseColor.rgb; float l=max(c.r,max(c.g,c.b)), red=max(0.,c.r-max(c.g,c.b)), back=smoothstep(-1.35,-1.6,vAt.y), front=smoothstep(1.35,1.6,vAt.y), s=abs(vAt.x);
           float turn=(vAt.x>0.?uTurn.x:uTurn.y)*smoothstep(.44,.6,s), lit=red+l*uWhite;
@@ -59,9 +60,11 @@ function lampMaterial(src, uni, { white, gain = 1, head, beam = 1 }, shift, kind
             +vec3(1.,.3,.015)*turn*(6.*l+8.*lit)*(back+front*uFront.y)
             +uHeadC*uHead*uBeam*l*l*front*uFront.x+(vAt.x>0.?uFlashL:uFlashR)*l*front*uFront.x;
           // Getönte Rückleuchten: dunkles Glas, das Licht kommt etwas schwächer durch
-          totalEmissiveRadiance*=1.-back*uSmoke*.35; diffuseColor.rgb*=1.-back*uSmoke; }`);
+          totalEmissiveRadiance*=1.-back*uSmoke*.35; diffuseColor.rgb*=1.-back*uSmoke;
+          // Zerschlagene Lampen bleiben dunkel
+          float live=vAt.y>0.?(vAt.x>0.?uLive.x:uLive.y):(vAt.x>0.?uLive.z:uLive.w); totalEmissiveRadiance*=live; }`);
   };
-  m.customProgramCacheKey = () => "lamp5";
+  m.customProgramCacheKey = () => "lamp6";
   return m;
 }
 
@@ -306,7 +309,7 @@ function prepare(gltf, info, id, low) {
     for (const k in bins) if (bins[k].length) parts.push([k, merge(bins[k])]);
     if (!flap && root.name !== "body" && info.pivots[root.name])
       for (const [name, g] of parts)
-        if (name === "paint" || name === "bonnet" || name === "boot") {
+        if (["paint", "bonnet", "boot", "glass"].includes(name)) {
           // Lage am geschlossenen Auto: Designs laufen so über Türen und Hauben durch
           const n = g.attributes.position.count, at = new Float32Array(n * 3);
           for (let i = 0; i < n; i++) at.set(info.pivots[root.name], i * 3);
@@ -486,16 +489,21 @@ export class Car {
     };
     this.wrap = { uLiv: { value: blank() } };
     wrapPaint(this.mats.paint, this.wrap);
+    hurtPaint(this.mats.paint);
+    this.mats.glass = C.glass.clone();
+    crackGlass(this.mats.glass, (this.crackU = crackUniform()));
     if (reflection) {
       // Lokale Instanzen, damit die Garage und andere Fahrzeuge unverändert bleiben.
-      for (const role of ["glass", "chrome", "mirror"]) this.mats[role] = C[role].clone();
+      for (const role of ["chrome", "mirror"]) this.mats[role] = C[role].clone();
       for (const role of ["paint","rim","glass","chrome","mirror"]) this.mats[role].envMap = reflection;
       this.mats.paint.envMapIntensity = .92;
       this.mats.paint.roughness = .30;
       this.mats.paint.clearcoatRoughness = .055;
       this.mats.glass.envMapIntensity = .78;
     }
-    this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uHeadC: { value: new THREE.Color(0.86, 0.93, 1) }, uSmoke: { value: 0 }, uFlashR: { value: new THREE.Color(0) } };
+    this.lampU = { uTail: { value: 0 }, uHead: { value: 0 }, uRev: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uFlashL: { value: new THREE.Color(0) }, uHeadC: { value: new THREE.Color(0.86, 0.93, 1) }, uSmoke: { value: 0 }, uFlashR: { value: new THREE.Color(0) }, uLive: { value: new THREE.Vector4(1, 1, 1, 1) } };
+    this.eye = LAMPS[model.id].eye;
+    this.crash = new Crash(this);
     this.mats.bonnet = this.mats.boot = this.mats.paint;
     const lampOf = (m, g) => {
       const L = g.userData.lamp;
@@ -769,11 +777,13 @@ export class Car {
         }
       }
       const own = w.front ? l.camF : l.camR, c = own === null ? w.W.camber : degToRad(own);
-      w.tilt.rotation.z = c * w.side;
+      w.camber = c * w.side;
       w.brake.rotation.z = (c - w.W.camber) * w.side;
       // Nabe so hoch, dass das schräge Rad genau auf dem Boden steht
+      w.rest = [(w.W.x + l.track / 100) * w.side, w.W.z];
       w.hub.position.set((w.W.x + l.track / 100) * w.side, own === null ? w.W.y : w.r * Math.cos(c) + w.W.w * 0.4 * Math.sin(c), w.W.z);
     }
+    this.bent();
     B.wheel = wheel;
     this.body.position.y = this.drop + l.lift / 100;
     if (TUNE.PARTS[l.car] && P) this.fitParts(l, P, B);
@@ -801,6 +811,23 @@ export class Car {
       if (m.isMesh && !m.material.transparent && !m.material.stencilWrite) onCar(m.material);
       if (m.isMesh && m.castShadow && !shapesShadow(m)) m.castShadow = false;
     });
+    // Neue Teile bekommen dieselben Beulen wie das Blech darunter
+    this.crash.redo();
+  }
+  /* Schiefe Räder nach einem Einschlag; ohne Schaden stehen sie gerade */
+  bent() {
+    for (const w of this.wheels) {
+      const b = w.bend;
+      w.tilt.rotation.z = w.camber + (b ? b.camber : 0);
+      w.hub.position.x = w.rest[0] + (b ? b.x : 0);
+      w.hub.position.z = w.rest[1] + (b ? b.z : 0);
+      if (!w.front) w.hub.rotation.y = b ? b.toe : 0;
+    }
+  }
+  /* Klappe ein Stück aufstehen lassen, k in Radiant */
+  swing(n, k) {
+    const [axis, a] = swingOf(this.model.id, n);
+    this.flaps[n].g.rotation[axis] = Math.sign(a) * k;
   }
   fitParts(l, P, B) {
     const list = [...["front", "canards", "flare", "side", "roof", "louver", "wing", "rear", "exhaust", "tow"].map((k) => (l[k] === "none" ? "" : l[k])), l.banner && "banner", hasStrobe(l, "bay") && "strobe_bay", hasStrobe(l, "grill") && "strobe_grill"].filter(Boolean);
@@ -884,6 +911,8 @@ export class Car {
     U.uHead.value = 3 * k;
     U.uRev.value = 5 * L.rev;
     this.headK = k;
+    const live = [0, 1, 2, 3].map((i) => this.crash.lamp(i));
+    U.uLive.value.set(...live);
     const eye = hasStrobe(this.look, "head"), c = strobeC.set(this.look.strobeC);
     [U.uFlashL.value, U.uFlashR.value].forEach((v, i) => v.copy(c).multiplyScalar(eye ? f[i] * 14 : 0));
     this.bulbs.forEach(([main, side], i) => {
@@ -891,6 +920,7 @@ export class Car {
       if (main && eye && f[i]) main.copy(c).multiplyScalar(13 * f[i]).addScalar(0.3);
       const t = i ? turn.y : turn.x;
       side.setRGB(0.3 + 9 * t, 0.16 + 2.6 * t, 0.03);
+      if (live[i] < 1) (main?.multiplyScalar(0.04 + live[i] * 0.96), side.multiplyScalar(0.1 + live[i] * 0.9));
     });
     ["led_l", "led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 9 * f[i] : 0.12));
     ["bay_led_l", "bay_led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 2.6 * f[i] : 0.08));
@@ -910,7 +940,7 @@ export class Car {
   /* Lichtkegel auf dem Boden folgt der Helligkeit der Scheinwerfer */
   shine() {
     this.beam.visible = this.headK > 0.01;
-    this.beam.material.opacity = Math.min(0.85, this.headK * 0.5) * (this.daylight ? 0.15 : 1);
+    this.beam.material.opacity = Math.min(0.85, this.headK * 0.5) * (this.daylight ? 0.15 : 1) * (this.crash.lamp(0) + this.crash.lamp(1)) * 0.5;
   }
   /* Blinker und Blitzer laufen nach der eigenen Uhr des Autos. li = Schalterstellung */
   signals(li, dt) {
@@ -957,8 +987,8 @@ export class Car {
     const l = this.look, tuck = Math.abs(Math.sin(a)) * clamp(0.02 + (-l.lift + l.track * 0.7) * 0.016, 0, 0.1);
     for (const w of this.wheels)
       if (w.front) {
-        w.hub.rotation.y = a;
-        w.hub.position.x = (w.W.x + l.track / 100 - (l.lift < 0 || l.track ? tuck : 0)) * w.side;
+        w.hub.rotation.y = a + (w.bend ? w.bend.toe : 0);
+        w.hub.position.x = (w.W.x + l.track / 100 - (l.lift < 0 || l.track ? tuck : 0)) * w.side + (w.bend ? w.bend.x : 0);
       }
     this.wheel?.quaternion.setFromAxisAngle(this.wheelAxis, a * 7);
   }
@@ -1002,15 +1032,17 @@ export class Car {
     this.signals(li, dt);
     this.lamps(s.brake, u < -0.5, head);
     this.shine();
-    for (const l of this.spots || []) {
-      l.intensity = this.full * this.headK;
+    this.spots?.forEach((l, i) => {
+      l.intensity = this.full * this.headK * this.crash.lamp(i);
       l.angle = 0.46 + 0.12 * this.lit.high;
-    }
+    });
+    this.crash.step(dt, s);
     this.dice?.drive(s, dt);
     this.dash?.step({ rpm: s.rpm, speed: s.speed, gear: u < -0.5 ? -1 : s.gear, li, hand: this.hand, on: true }, dt, this.seen);
   }
   dispose() {
     this.dead = true;
+    this.crash.dispose();
     dropLivery(this.foil);
     this.group.removeFromParent();
     this.bulbGeo?.forEach((g) => g?.dispose());

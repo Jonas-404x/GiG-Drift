@@ -1,15 +1,15 @@
 /* Eingabe: frei belegbare Tasten, Gamepads, Touch. Digitale Tasten laufen weich auf den Endwert. */
 export const ACTIONS = [
   ["gas", "Gas"], ["brake", "Bremse und rückwärts"], ["left", "Lenken links"], ["right", "Lenken rechts"], ["hand", "Handbremse"], ["nitro", "Nitro"],
-  ["center", "Kamera zentrieren"], ["cam", "Kamera wechseln"], ["back", "Nach hinten schauen"], ["reset", "Auto zurücksetzen"], ["map", "Karte öffnen"],
+  ["center", "Kamera zentrieren"], ["cam", "Kamera wechseln"], ["back", "Nach hinten schauen"], ["reset", "Auto zurücksetzen"], ["repair", "Auto reparieren"], ["map", "Karte öffnen"],
   ["light", "Licht an und aus"], ["high", "Fernlicht"], ["blinkL", "Blinker links"], ["blinkR", "Blinker rechts"], ["hazard", "Warnblinker"], ["strobe", "Blitzer"], ["neon", "Unterbodenlicht"], ["horn", "Hupe"],
 ];
 const CAR = { light: ["KeyL"], high: ["KeyK"], blinkL: ["KeyQ"], blinkR: ["KeyE"], hazard: ["KeyX"], strobe: ["KeyF"], neon: ["KeyN"], horn: ["KeyG"] };
 export const DEFAULTS = {
-  solo: { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], gas: ["KeyW", "ArrowUp"], brake: ["KeyS", "ArrowDown"], hand: ["Space"], nitro: ["ShiftLeft", "ShiftRight"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], map: ["KeyM"], ...CAR },
-  p1: { left: ["KeyA"], right: ["KeyD"], gas: ["KeyW"], brake: ["KeyS"], hand: ["Space"], nitro: ["ShiftLeft"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], map: ["KeyM"], ...CAR },
+  solo: { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], gas: ["KeyW", "ArrowUp"], brake: ["KeyS", "ArrowDown"], hand: ["Space"], nitro: ["ShiftLeft", "ShiftRight"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], repair: ["KeyJ"], map: ["KeyM"], ...CAR },
+  p1: { left: ["KeyA"], right: ["KeyD"], gas: ["KeyW"], brake: ["KeyS"], hand: ["Space"], nitro: ["ShiftLeft"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], repair: ["KeyJ"], map: ["KeyM"], ...CAR },
   p2: {
-    left: ["ArrowLeft"], right: ["ArrowRight"], gas: ["ArrowUp"], brake: ["ArrowDown"], hand: ["ControlRight", "Numpad0"], nitro: ["ShiftRight", "NumpadDecimal"], center: ["Numpad3"], cam: ["Numpad5", "KeyP"], back: ["Numpad1"], reset: ["Backspace"], map: [],
+    left: ["ArrowLeft"], right: ["ArrowRight"], gas: ["ArrowUp"], brake: ["ArrowDown"], hand: ["ControlRight", "Numpad0"], nitro: ["ShiftRight", "NumpadDecimal"], center: ["Numpad3"], cam: ["Numpad5", "KeyP"], back: ["Numpad1"], reset: ["Backspace"], repair: ["NumpadDivide"], map: [],
     light: ["Numpad9"], high: ["NumpadSubtract"], blinkL: ["Numpad4"], blinkR: ["Numpad6"], hazard: ["Numpad8"], strobe: ["Numpad7"], neon: ["NumpadMultiply"], horn: ["NumpadAdd"],
   },
 };
@@ -57,6 +57,7 @@ export class Input {
     this.touch = { axis: 0, gas: false, brake: false, hand: false, nitro: false };
     this.soft = new Map();
     this.edge = new Map();
+    this.held = new Map();
     // Rechte Maustaste: Kamera frei um das Auto ziehen. x, y = Stelle des Klicks, dx, dy, zoom = Bewegung seit dem letzten Bild
     this.look = { held: false, x: 0, y: 0, dx: 0, dy: 0, zoom: 0 };
     this.ac = new AbortController();
@@ -102,7 +103,7 @@ export class Input {
   /* device: solo | p1 | p2 | pad0…3 | none */
   read(device, dt) {
     const has = (n) => MAPS[device]?.[n].some((k) => this.keys.has(k)) || false;
-    let left = +has("left"), right = +has("right"), gas = +has("gas"), brake = +has("brake"), hand = has("hand"), nitro = has("nitro"), reset = has("reset"), cam = has("cam"), back = has("back"), center = has("center"), light = has("light"), strobe = has("strobe"), horn = has("horn"), ana = 0, lx = 0, ly = 0;
+    let left = +has("left"), right = +has("right"), gas = +has("gas"), brake = +has("brake"), hand = has("hand"), nitro = has("nitro"), reset = has("reset"), cam = has("cam"), back = has("back"), center = has("center"), light = has("light"), strobe = has("strobe"), horn = has("horn"), hold = false, ana = 0, lx = 0, ly = 0;
     const pads = device === "solo" ? this.pads() : device.startsWith("pad") ? [this.pads()[+device[3]]].filter(Boolean) : [];
     for (const p of pads) {
       const b = (i) => p.buttons[i]?.value || 0, x = p.axes[0] || 0, dead = this.opt.dead;
@@ -114,6 +115,7 @@ export class Input {
       hand ||= b(0) > 0.5 || b(5) > 0.5;
       nitro ||= b(2) > 0.5 || b(4) > 0.5;
       reset ||= b(3) > 0.5;
+      hold ||= b(3) > 0.5;
       cam ||= b(1) > 0.5;
       back ||= b(10) > 0.5;
       center ||= b(11) > 0.5;
@@ -139,9 +141,12 @@ export class Input {
       this.edge.set(id, v);
       return v && !was;
     };
+    // Am Gamepad ist alles belegt: Y tippen setzt zurück, Y halten repariert
+    const held = hold ? (this.held.get(device) || 0) + dt : 0;
+    this.held.set(device, held);
     // Gas und Bremse zugleich: Burnout
     const burn = gas > 0.5 && brake > 0.5;
-    return { axis: ana || n, throttle: burn ? 1 : brake > 0.04 ? -brake : gas, drift: hand, tilt: burn ? -1 : nitro ? 1 : 0, act: press("a", (["solo", "p1"].includes(device) && this.keys.has("KeyE")) || (device === "p2" && (this.keys.has("Enter") || this.keys.has("NumpadEnter"))) || pads.some((p) => p.buttons[3]?.value > 0.5)), reset: press("r", reset), cam: press("c", cam), back, center: press("v", center), lx, ly, horn,
+    return { axis: ana || n, throttle: burn ? 1 : brake > 0.04 ? -brake : gas, drift: hand, tilt: burn ? -1 : nitro ? 1 : 0, act: press("a", (["solo", "p1"].includes(device) && this.keys.has("KeyE")) || (device === "p2" && (this.keys.has("Enter") || this.keys.has("NumpadEnter"))) || pads.some((p) => p.buttons[3]?.value > 0.5)), reset: press("r", reset), repair: press("j", has("repair") || held > 0.6), cam: press("c", cam), back, center: press("v", center), lx, ly, horn,
       // Schalter: melden nur den Moment des Drückens
       sw: { light: press("li", light), high: press("hi", has("high")), left: press("bl", has("blinkL")), right: press("br", has("blinkR")), hazard: press("hz", has("hazard")), strobe: press("st", strobe), dark: press("ne", has("neon")) } };
   }
