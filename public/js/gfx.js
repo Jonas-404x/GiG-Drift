@@ -37,10 +37,10 @@ class SoftBloom extends UnrealBloomPass {
 }
 
 export class Gfx {
-  /* quality nur, um zu wissen, ob direkt auf den Bildschirm gezeichnet wird: nur dann braucht er selbst Kantenglättung */
+  /* Kantenglättung lässt sich später nicht mehr umschalten. Nur wer schon in Potato startet, verzichtet darauf. */
   constructor(canvas, quality = "0") {
     this.canvas = canvas;
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === "0", stencil: true, powerPreference: "high-performance" }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== "potato", stencil: true, powerPreference: "high-performance" }));
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.info.autoReset = false;
