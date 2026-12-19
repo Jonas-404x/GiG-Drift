@@ -60,8 +60,30 @@ function createServer() {
   const push = (room) => io.to(room.code).emit("room", roomView(room));
   const snapshot = (room, now) => io.to(room.code).volatile.emit("state", { roundId: room.round.id, serverNow: now, phase: room.phase, data: GAME.view(room.round.state) });
 
+  /* Zu zweit oder zu viert an einem PC: eine Verbindung trägt mehrere Fahrer. Der erste heißt wie die Verbindung, die übrigen #2 bis #4. */
+  const seat = (id, n) => (n ? id + "#" + (n + 1) : id);
+  const crew = (room, id) => [0, 1, 2, 3].map((n) => seat(id, n)).filter((k) => room.players.has(k));
   const IDLE = () => ({ axis: 0, throttle: 0, drift: false, tilt: 0, seq: 0 });
   const entry = ({ id, name, look }) => ({ id, name, look });
+  const axes = (d) => {
+    const ax = (n) => (typeof n === "number" && Number.isFinite(n) ? clamp(n, -1, 1) : 0);
+    return { axis: ax(d.axis), throttle: ax(d.throttle), tilt: ax(d.tilt), drift: d.drift === true };
+  };
+  function drop(room, id) {
+    room.players.delete(id);
+    const r = room.round;
+    if (!r) return;
+    GAME.leave(r.state, id);
+    r.connected.delete(id);
+    delete r.controls[id];
+    r.roster = r.roster.filter((p) => p.id !== id);
+  }
+  // Neues Aussehen gilt auch in der laufenden Runde. Das Auto selbst wechselt erst in der nächsten, seine Physik läuft ja schon
+  function dress(room, id, look) {
+    const p = room.players.get(id), e = room.round?.roster.find((q) => q.id === id);
+    p.look = cleanLook(look, p.look);
+    if (e && e.look.car === p.look.car) e.look = p.look;
+  }
   // Zurück in die Lobby: der Host beendet die Session für alle
   function stop(room) {
     room.phase = "lobby";
@@ -148,24 +170,24 @@ function createServer() {
       code = null;
       if (!room) return;
       socket.leave(room.code);
-      room.players.delete(socket.id);
-      const r = room.round;
-      if (r) {
-        GAME.leave(r.state, socket.id);
-        r.connected.delete(socket.id);
-        delete r.controls[socket.id];
-        r.roster = r.roster.filter((p) => p.id !== socket.id);
-      }
+      for (const id of crew(room, socket.id)) drop(room, id);
       if (!room.players.size) return void rooms.delete(room.code);
       if (room.hostId === socket.id) room.hostId = room.players.keys().next().value;
       push(room);
+    }
+    const guests = (d) => (Array.isArray(d.mates) ? d.mates.slice(0, 3).map(obj) : []);
+    // Mitfahrer am selben PC heißen nach dem, dem die Verbindung gehört
+    function sit(room, n, look) {
+      const id = seat(socket.id, n);
+      room.players.set(id, { id, name: room.players.get(socket.id).name + " " + (n + 1), gig: false, look: cleanLook(look, LOOK), with: socket.id });
     }
     function enter(room, d, now) {
       code = room.code;
       socket.join(code);
       room.players.set(socket.id, { id: socket.id, name: socket.data.account?.username || text(d.name, 14) || "Fahrer", gig: !!socket.data.account, look: cleanLook(d.look, LOOK) });
+      guests(d).forEach((g, i) => sit(room, i + 1, g.look));
       room.settings = cleanSettings({}, room.settings, room.players.size);
-      board(room, room.players.get(socket.id), now);
+      for (const id of crew(room, socket.id)) board(room, room.players.get(id), now);
       push(room);
       return { ok: true, code, id: socket.id };
     }
@@ -184,17 +206,34 @@ function createServer() {
       const room = rooms.get(text(d.code, 8).toUpperCase());
       if (!room) return fail("Diese Lobby gibt es nicht.");
       if (room.players.has(socket.id)) return { ok: true, code, id: socket.id };
-      if (room.players.size >= MAX) return fail("Die Lobby ist voll.");
+      const free = MAX - room.players.size;
+      if (!free) return fail("Die Lobby ist voll.");
+      if (guests(d).length >= free) return fail(free === 1 ? "In der Lobby ist nur noch ein Platz frei." : `In der Lobby sind nur noch ${free} Plätze frei.`);
       leave();
       return enter(room, d, now);
     });
     on("leave", () => leave());
+    /* Name, Aussehen und Mitfahrer am selben PC. mates = Liste der Gäste; ihre Zahl ändert sich nur in der Lobby. */
     on("me", (d) => {
-      const p = getRoom()?.players.get(socket.id);
+      const room = getRoom(), p = room?.players.get(socket.id);
       if (!p) return fail("Keine Lobby.");
       if (d.name !== undefined && !socket.data.account) p.name = text(d.name, 14) || p.name;
-      if (d.look) p.look = cleanLook(d.look, p.look);
-      push(getRoom());
+      if (d.look) dress(room, socket.id, d.look);
+      let full = false;
+      if (Array.isArray(d.mates)) {
+        const list = guests(d);
+        for (let n = 1; n < 4; n++) {
+          const id = seat(socket.id, n), g = list[n - 1], here = room.players.has(id);
+          if (here && g) g.look && dress(room, id, g.look);
+          else if (room.phase !== "lobby") continue;
+          else if (here) drop(room, id);
+          else if (g) room.players.size < MAX ? sit(room, n, g.look) : (full = true);
+        }
+        room.settings = cleanSettings({}, room.settings, room.players.size);
+      }
+      for (const id of crew(room, socket.id).slice(1)) room.players.get(id).name = p.name + " " + id.split("#")[1];
+      push(room);
+      if (full) return fail("Die Lobby ist voll.");
     });
     on("settings", (d) => {
       const room = getRoom();
@@ -217,11 +256,16 @@ function createServer() {
       const room = getRoom(), r = room?.round;
       if (!r || room.phase !== "playing" || d.roundId !== r.id || !r.connected.has(socket.id)) return { ok: false };
       if (d.kind === "controls") {
-        const ax = (n) => (typeof n === "number" && Number.isFinite(n) ? clamp(n, -1, 1) : 0);
-        Object.assign(r.controls[socket.id], { axis: ax(d.axis), throttle: ax(d.throttle), tilt: ax(d.tilt), drift: d.drift === true, seq: Number.isSafeInteger(d.seq) ? Math.max(0, d.seq) : 0, at: now });
+        // Alle Fahrer dieser Verbindung in einem Paket: gleicher Takt, gleiche Nummer
+        const seq = Number.isSafeInteger(d.seq) ? Math.max(0, d.seq) : 0;
+        [d, ...guests(d)].forEach((c, n) => {
+          const id = seat(socket.id, n);
+          if (r.connected.has(id)) Object.assign(r.controls[id], axes(c), { seq, at: now });
+        });
         return { ok: true };
       }
-      return { ok: GAME.input(r.state, socket.id, d, now, r) === true };
+      const id = seat(socket.id, [1, 2, 3].includes(d.n) ? d.n : 0);
+      return { ok: r.connected.has(id) && GAME.input(r.state, id, d, now, r) === true };
     });
     socket.on("disconnect", leave);
   });

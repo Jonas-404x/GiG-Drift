@@ -60,3 +60,48 @@ test("Vorhersage bleibt bei 160 ms Ping nah am Server", { timeout: 60000 }, asyn
   assert.ok(out.korrektur95 < 0.9, "auch schlimme Korrekturen unter 90 cm");
   assert.ok(out.ruckler95 < 0.08, "sichtbare Bewegung läuft gleichmäßig");
 });
+
+test("Splitscreen online: beide eigenen Autos werden vorausberechnet", { timeout: 40000 }, async (t) => {
+  globalThis.window = { GiGDriftGame: G, GiGDriftPhysics: P, GiGDriftTune: require("../public/shared/drift-tune.js"), GiGDriftTraffic: require("../public/shared/drift-traffic.js") };
+  const { OnlineSession } = await import("../public/js/session.js");
+  const srv = createServer();
+  await new Promise((r) => srv.server.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  const real = io("http://127.0.0.1:" + srv.server.address().port, { transports: ["websocket"] });
+  t.after(() => real.close());
+  await new Promise((r) => real.on("connect", r));
+  let room = null;
+  real.on("room", (r) => (room = r));
+  const later = (fn) => setTimeout(fn, 50), subs = {};
+  real.on("state", (s) => later(() => subs.state?.(s)));
+  const net = { id: real.id, serverNow: () => Date.now(), rtt: () => 100, socket: { on: (e, f) => (subs[e] = f), off: () => {}, emit: (e, d) => later(() => real.emit(e, d)) } };
+  real.emit("create", { name: "A", mates: [{ look: { car: "rx7" } }], settings: { track: "wangan", bots: 0 } });
+  while (!room) await wait(10);
+  real.emit("start");
+  while (!room.round) await wait(10);
+  const S = new OnlineSession(net, room), two = net.id + "#2", err = { [net.id]: [], [two]: [] };
+  assert.deepEqual(S.humans, [net.id, two]);
+  const shift = S.shift.bind(S);
+  S.shift = (id, v, e) => {
+    if (S.now() > S.startsAt + 1500) err[id]?.push(Math.hypot(v.x - e.x, v.z - e.z));
+    shift(id, v, e);
+  };
+  let last = performance.now();
+  while (S.now() < S.startsAt + 7000) {
+    await wait(8);
+    const now = performance.now(), dt = (now - last) / 1000, on = S.now() > S.startsAt;
+    last = now;
+    const c = {};
+    for (const id of S.humans) {
+      const me = S.cars.get(id);
+      c[id] = me && on ? G.botControls({ track: S.track, level: id === two ? 0 : 2, players: {} }, "bot:" + (id === two ? 3 : 1), Object.assign(me, { reverseFor: 0 })) : {};
+    }
+    S.update(dt, c);
+  }
+  for (const id of S.humans) {
+    const e = err[id].sort((a, b) => a - b);
+    t.diagnostic(`${id === two ? "Gast" : "Erster"}: Mitte ${e[e.length >> 1].toFixed(3)} m, v ${S.cars.get(id).speed.toFixed(1)}`);
+    assert.ok(S.cars.get(id).speed > 8, "fährt");
+    assert.ok(e[e.length >> 1] < 0.25, "typische Korrektur unter 25 cm");
+  }
+});

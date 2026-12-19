@@ -57,7 +57,7 @@ load.set(0.2, "Garage wird geöffnet");
 
 /* ---------- gespeicherte Auswahl ---------- */
 const KEY = "gig-drift-2";
-const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, best: {}, players: 2, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
+const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, best: {}, players: 2, here: 1, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
 try {
   const s = JSON.parse(localStorage.getItem(KEY) || "{}");
   for (const k of Object.keys(save)) if (s[k] && typeof s[k] === typeof save[k]) save[k] = Array.isArray(save[k]) || typeof save[k] !== "object" ? s[k] : { ...save[k], ...s[k] };
@@ -66,6 +66,7 @@ try {
 } catch { /* kaputter Speicher: Standard */ }
 if (!CAR_IDS.includes(save.car)) save.car = "s15";
 if (!P.TRACKS[save.drift.track]) save.drift.track = "city";
+save.here = P.clamp(Math.round(save.here), 1, 4);
 save.guests = save.guests.map((c) => (CAR_IDS.includes(c) ? c : "sx180"));
 const opt = (save.opt = readOpt(save.opt));
 setBinds(save.binds);
@@ -191,6 +192,13 @@ function renderInfo() {
 const ICON = { back: icon("back"), next: icon("next"), copy: icon("copy") };
 const head = (t, jp) => `<header><button class="icon" data-act="back" aria-label="Zurück">${ICON.back}</button><h1>${t}</h1><span class="jp" lang="ja" aria-hidden="true">${jp}</span></header>`;
 const stepper = (label, key, text) => `<div class="row"><span>${label}</span><div class="step"><button data-act="step" data-k="${key}" data-d="-1" aria-label="${label} weniger">−</button><output>${text}</output><button data-act="step" data-k="${key}" data-d="1" aria-label="${label} mehr">+</button></div></div>`;
+/* Wer sitzt mit an diesem PC: im Splitscreen und online */
+const seats = (n) => {
+  const pads = input.pads().length;
+  return Array.from({ length: n }, (_, i) => `<button class="row" data-act="device" data-i="${i}"><span>Spieler ${i + 1}</span><em>${DEVICES[save.devices[i]]}${save.devices[i].startsWith("pad") && +save.devices[i][3] >= pads ? " · nicht verbunden" : ""}</em></button>`).join("");
+};
+const here = () => `<div class="rows">${stepper("Spieler an diesem PC", "here", save.here)}${save.here > 1 ? seats(save.here) : ""}</div>`;
+const mates = () => save.guests.slice(0, save.here - 1).map((car) => ({ look: lookOf(car) }));
 const toggle = (label, act, on, k = "") => `<button class="row tog" role="switch" aria-checked="${on}" data-act="${act}" data-k="${k}"><span>${label}</span><i></i></button>`;
 const tabs = (list, now, act) => `<div class="tabs" role="tablist">${list.map(([v, n]) => `<button role="tab" aria-selected="${v === now}" data-act="${act}" data-v="${v}">${n}</button>`).join("")}</div>`;
 /* Seitenleiste mit Symbolen: bleibt stehen, egal wie lang der Inhalt daneben ist */
@@ -238,12 +246,9 @@ const SCREENS = {
     <div class="pair"><button class="row solo" data-act="go" data-v="settings">${icon("gear")}<span>Einstellungen</span></button><button class="row solo" data-act="graphics">${icon("grafik")}<span>Grafik</span><em>${graphicsLabel()}</em></button></div>
     <div class="sites"><a href="https://gig-games.onrender.com" target="_blank" rel="noopener">${icon("dice")}<span><b>GiG Games</b><small>Partyspiele mit Freunden</small></span>${icon("away")}</a><a href="https://gig-race.onrender.com" target="_blank" rel="noopener">${icon("flag")}<span><b>GiG Race (Beta)</b><small>Rennen, bald online</small></span>${icon("away")}</a></div>`,
   solo: () => head("Einzelspieler", "単走") + `<div class="scroll">${driveSettings(save.drift, 7)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`,
-  local: () => {
-    const pads = input.pads().length;
-    return head("Lokaler Mehrspieler", "仲間") + `<div class="scroll"><div class="rows">${stepper("Spieler", "players", save.players)}
-      ${Array.from({ length: save.players }, (_, i) => `<button class="row" data-act="device" data-i="${i}"><span>Spieler ${i + 1}</span><em>${DEVICES[save.devices[i]]}${save.devices[i].startsWith("pad") && +save.devices[i][3] >= pads ? " · nicht verbunden" : ""}</em></button>`).join("")}</div>
-      ${driveSettings(save.drift, 8 - save.players)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`;
-  },
+  local: () =>
+    head("Lokaler Mehrspieler", "仲間") + `<div class="scroll"><div class="rows">${stepper("Spieler", "players", save.players)}${seats(save.players)}</div>
+      ${driveSettings(save.drift, 8 - save.players)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`,
   /* Letzter Blick aufs Auto vor der Runde */
   pick: () => {
     const n = mode === "local" ? save.players : 1, d = save.drift, bots = Math.min(d.bots, 8 - n), l = lookOf(carNow());
@@ -256,14 +261,16 @@ const SCREENS = {
 `;
   },
   online: () => head("Online", "通信") + `<form data-form="join">${account.profile ? `<p class="asname"><span class="face">${esc(save.name[0].toUpperCase())}</span><span>Du fährst als <b>${esc(save.name)}</b></span></p>` : `<label class="field"><span>Dein Name</span><input name="name" maxlength="14" autocomplete="nickname" value="${esc(save.name)}" placeholder="Fahrer"></label>`}
+      ${here()}
       <button class="main" type="button" data-act="create">Lobby erstellen</button>
       <label class="field"><span>Oder Code eingeben</span><input name="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"></label><p class="err" role="alert"></p></form>`,
   lobby: () => {
     const r = net.room, host = r.hostId === net.id, d = r.settings, T = P.TRACKS[d.track];
     return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
       <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}${p.gig ? '<b class="gigmark" title="Mit GiG-Konto">GiG</b>' : ""}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
+      ${here()}${save.here > 1 ? tabs(Array.from({ length: save.here }, (_, i) => [String(i), "Auto " + (i + 1)]), String(who), "who") : ""}
       ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>${T.lot?.city ? "Verkehr" : "Bots"}</span><em>${T.lot?.city ? FLOW[d.traffic ?? 2] : d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
-      <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>${strobeRow(lookOf(save.car))}</div>
+      <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>${strobeRow(lookOf(carNow()))}${save.here > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : ""}</div>
       ${host ? `<button class="main" data-act="begin">Losfahren</button>` : `<p class="keys wait">Der Host startet gleich. Wer später kommt, steigt einfach ein.</p>`}`;
   },
   garage: () => {
@@ -312,7 +319,7 @@ function show(name) {
   if (race) return;
   if (was === "garage" && name !== "garage") garage.close();
   // Außerhalb von Garage und Autowahl steht immer das eigene Auto da
-  if (who && !["garage", "pick"].includes(name)) who = 0;
+  if (who && !["garage", "pick", "lobby"].includes(name)) who = 0;
   if (garage.look.car !== carNow()) showCar();
   if (bench.on && !["garage", "pick"].includes(name)) bench.stop(), tune();
   garage.shot = ["garage", "home", "pick"].includes(name) ? name : name === "lobby" ? "pick" : "race";
@@ -477,6 +484,23 @@ function pause(on) {
 }
 
 /* ---------- Online ---------- */
+// Allein steuert jedes Gerät das eigene Auto, zu mehreren hat jeder sein eigenes
+const seating = () => {
+  const mine = net.room.round.roster.filter((p) => p.id === net.id || p.id.startsWith(net.id + "#")).length;
+  return Object.fromEntries(Array.from({ length: mine }, (_, i) => [i ? `${net.id}#${i + 1}` : net.id, mine > 1 ? save.devices[i] : "solo"]));
+};
+/* Name, Aussehen und Mitfahrer an den Server */
+const tell = async () => {
+  if (!net.room) return;
+  const r = await net.ask("me", { look: lookOf(save.car), mates: mates() });
+  if (r.ok || !net.room) return;
+  // Kein Platz mehr: so viele, wie wirklich sitzen
+  save.here = net.room.players.filter((p) => p.id === net.id || p.with === net.id).length || 1;
+  if (who >= save.here) who = 0;
+  store();
+  toast(r.error);
+  if (screen === "lobby") show("lobby");
+};
 net.onroom = (r) => {
   if (going) return; // die Session liest gleich den neuesten Stand
   if (race?.session.online) {
@@ -485,7 +509,7 @@ net.onroom = (r) => {
     if (screen === "pause") show("pause");
   }
   const fresh = ["countdown", "playing"].includes(r.phase) && r.round?.roster.some((p) => p.id === net.id) && race?.session.round?.id !== r.round.id;
-  if (fresh) return void run(() => net.room?.round && new OnlineSession(net, net.room), { [net.id]: "solo" });
+  if (fresh) return void run(() => net.room?.round && new OnlineSession(net, net.room), seating());
   if (!race && ["online", "lobby"].includes(screen)) show("lobby");
 };
 net.onlost = () => {
@@ -506,7 +530,7 @@ async function enter(event, data, btn) {
       const a = await net.ask("account:login", { token: await account.token() }, 22000).catch((e) => ({ error: e.message }));
       if (!a.ok) console.warn("Anmeldung am Spielserver:", a.error);
     } else await net.ask("account:logout");
-    r = await net.ask(event, { name: account.profile?.username || save.name, look: lookOf(save.car), ...data });
+    r = await net.ask(event, { name: account.profile?.username || save.name, look: lookOf(save.car), mates: mates(), ...data });
   } catch (e) {
     r = { ok: false, error: e.message };
   }
@@ -548,7 +572,7 @@ function look(p) {
   }
   store();
   clearTimeout(look.t);
-  if (net.room) look.t = setTimeout(() => net.room && net.ask("me", { look: lookOf(save.car) }), 220);
+  if (net.room) look.t = setTimeout(tell, 220);
   return p.car ? showCar() : garage.setLook(lookOf(carNow()));
 }
 /* Einstellungen anwenden */
@@ -608,7 +632,14 @@ const ACT = {
     if (k === "bots") change({ bots: P.clamp(Math.min(c.bots, bots) + d, 0, bots) });
     else if (k === "traffic") change({ traffic: P.clamp((c.traffic ?? 2) + d, 0, 3) });
     else if (k === "level") change({ level: P.clamp(c.level + d, 0, 2) });
-    else {
+    else if (k === "here") {
+      save.here = P.clamp(save.here + d, 1, 4);
+      if (who >= save.here) who = 0;
+      store();
+      tell();
+      show(screen);
+      showCar();
+    } else {
       save.players = P.clamp(save.players + d, 2, 4);
       store();
       show(screen);
@@ -809,6 +840,7 @@ ui.addEventListener("input", (e) => {
 });
 ui.addEventListener("submit", (e) => {
   e.preventDefault();
+  if (e.submitter?.dataset.act) return; // Knöpfe im Formular haben ihre eigene Aufgabe
   const c = e.target.code.value;
   if (c.length === 6) join(c);
   else $(".err").textContent = "Der Code hat sechs Zeichen.";

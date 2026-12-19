@@ -60,3 +60,47 @@ test("Lobby, Rechte, Session, Ein- und Aussteigen", async (t) => {
   assert.equal((await rpc(b, "stop", {})).ok, true);
   assert.equal((await back).round, null);
 });
+
+test("Zu zweit an einem PC, online: eine Verbindung, zwei Autos", async (t) => {
+  const srv = createServer();
+  await new Promise((r) => srv.server.listen(0, r));
+  const url = "http://localhost:" + srv.server.address().port, a = io(url), b = io(url), c = io(url);
+  t.after(async () => { a.close(); b.close(); c.close(); await srv.close(); });
+  const made = await rpc(a, "create", { name: "Ada", look: { car: "s15" }, mates: [{ look: { car: "rx7", paint: "#123456" } }], settings: { track: "wangan", bots: 0 } });
+  assert.equal(made.ok, true);
+  const seen = until(a, "room", (r) => r.players.length === 4);
+  assert.equal((await rpc(b, "join", { code: made.code, name: "Bo", mates: [{ look: { car: "r34" } }, ...[]] })).ok, true);
+  const room = await seen, two = a.id + "#2", four = b.id + "#2";
+  assert.deepEqual(room.players.map((p) => [p.id, p.name, p.look.car]), [[a.id, "Ada", "s15"], [two, "Ada 2", "rx7"], [b.id, "Bo", "s15"], [four, "Bo 2", "r34"]]);
+  // Acht Plätze sind acht Plätze, auch zu mehreren
+  assert.equal((await rpc(a, "me", { mates: [{}, {}, {}] })).ok, true);
+  assert.equal((await rpc(b, "me", { mates: [{}, {}, {}] })).ok, true);
+  assert.equal((await rpc(c, "join", { code: made.code, name: "Cy" })).ok, false);
+  await rpc(a, "me", { mates: [{}] });
+  assert.equal((await rpc(c, "join", { code: made.code, name: "Cy", mates: [{}, {}] })).ok, false, "zu dritt passt es nicht mehr");
+  const small = until(a, "room", (r) => r.players.length === 4);
+  await rpc(b, "me", { mates: [{}] });
+  await small;
+  const play = until(a, "room", (r) => r.phase === "playing");
+  await rpc(a, "start", {});
+  const r = await play, X = srv.rooms.get(made.code).round;
+  assert.deepEqual(r.round.roster.map((p) => p.id), [a.id, two, b.id, four]);
+  a.emit("input", { kind: "controls", roundId: r.round.id, axis: 0, throttle: 1, seq: 5, mates: [{ axis: 0.5, throttle: -1, drift: true }, { throttle: 1 }] });
+  await rpc(a, "clock", {});
+  assert.deepEqual([X.controls[a.id].throttle, X.controls[two].throttle, X.controls[two].axis, X.controls[two].drift, X.controls[two].seq], [1, -1, 0.5, true, 5]);
+  assert.equal(X.controls[b.id].throttle, 0, "fremde Autos bleiben unberührt");
+  assert.equal((await rpc(a, "input", { roundId: r.round.id, action: "lights", value: 9, n: 1 })).ok, true);
+  assert.equal(X.state.players[two].li, 9);
+  assert.equal((await rpc(a, "input", { roundId: r.round.id, action: "lights", value: 9, n: 3 })).ok, false);
+  // Umbau in der laufenden Runde: alle sehen ihn, das Auto bleibt dasselbe
+  const dressed = until(b, "room", (q) => q.round.roster[1].look.paint === "#00ff00");
+  await rpc(a, "me", { mates: [{ look: { car: "rx7", paint: "#00ff00" } }] });
+  await dressed;
+  await rpc(a, "me", { look: { car: "m3" } });
+  assert.equal(X.roster[0].look.car, "s15");
+  const gone = until(b, "room", (q) => q.players.length === 2);
+  a.close();
+  const left = await gone;
+  assert.equal(left.hostId, b.id);
+  assert.deepEqual(left.round.roster.map((p) => p.id), [b.id, four]);
+});

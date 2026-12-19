@@ -84,6 +84,9 @@ export class LocalSession {
   dispose() {}
 }
 
+/* Mehrere Fahrer an diesem PC: der erste heißt wie die Verbindung, die übrigen tragen #2 bis #4 (siehe server.js) */
+const seatOf = (id) => Number(id.split("#")[1] || 1) - 1;
+
 /* net = { id, socket, serverNow(), rtt() }; room = letzter "room"-Stand mit laufender Runde */
 export class OnlineSession {
   constructor(net, room) {
@@ -93,17 +96,18 @@ export class OnlineSession {
     this.meta = room.round.meta;
     this.track = G.trackOf(this.meta.track);
     this.startsAt = room.round.startsAt;
-    this.humans = [net.id];
+    this.humans = room.round.roster.map((e) => e.id).filter((id) => id === net.id || id.startsWith(net.id + "#")).sort((a, b) => seatOf(a) - seatOf(b));
     this.phase = room.phase;
     this.cars = new Map();
     this.traffic = [];
     this.roster = [];
     this.snap = null;
-    this.n = 0; // Takt des eigenen Autos seit dem Start
+    this.n = 0; // Takt der eigenen Autos seit dem Start
     this.hist = [];
     this.off = new Map();
     this.sent = 0;
-    this.me = null;
+    this.me = new Map(); // id -> vorausberechnetes eigenes Auto
+    this.sub = new Map(); // id -> Zwischenbild bis zum nächsten Takt
     this.lastKey = "";
     this.first = new Promise((ok) => (this.gotFirst = ok));
     this.onState = (s) => this.receive(s);
@@ -116,6 +120,8 @@ export class OnlineSession {
     if (room.round?.id !== this.round.id) return;
     this.phase = room.phase;
     this.round = room.round;
+    // Wer in der Werkstatt war, sieht jetzt anders aus
+    for (const e of this.roster) if (!e.bot) e.look = room.round.roster.find((q) => q.id === e.id)?.look || e.look;
   }
   info(id) {
     return this.snap?.data.players[id];
@@ -130,15 +136,16 @@ export class OnlineSession {
     this.phase = s.phase;
     this.crew(s.data.players);
     if (s.data.traffic) this.drive(s.data.traffic);
+    const mine = this.phase === "playing" ? this.humans.filter((id) => s.data.players[id] && this.cars.has(id)) : [];
     for (const [id, p] of Object.entries(s.data.players)) {
       const v = this.cars.get(id);
       if (!v) continue;
-      const own = id === this.net.id && this.predicts(p);
+      const own = mine.includes(id);
       if (p.hitAt !== v.hitAt && !own) v.hit = 4;
       v.hitAt = p.hitAt;
-      if (own) this.reconcile(p, s.serverNow);
-      else this.shift(id, v, this.ahead(p));
+      if (!own) this.shift(id, v, this.ahead(p));
     }
+    if (mine.length) this.reconcile(mine, s.data.players, s.serverNow);
   }
   /* Verkehr vom Server: auf die eigene Zeit weiterrollen, Unterschied zum gezeigten Bild weich abbauen */
   drive(list) {
@@ -178,10 +185,19 @@ export class OnlineSession {
       for (const id of this.cars.keys()) if (!known.includes(id)) (this.cars.delete(id), this.off.delete(id));
       for (const id of known) if (!this.cars.has(id)) this.cars.set(id, { off: 0, ...players[id], hit: 0 });
     }
-    if (this.cars.has(this.net.id)) this.gotFirst();
+    if (this.humans.every((id) => this.cars.has(id))) this.gotFirst();
   }
-  predicts(p) {
-    return this.phase === "playing" && !!p;
+  /* Ein Takt für alle eigenen Autos, in derselben Reihenfolge wie auf dem Server. Liefert die Stöße je Auto. */
+  advance(h) {
+    const hits = {}, at = this.startsAt + h.n * STEP, list = [...this.me];
+    for (const [id, m] of list) {
+      P.stepCar(m, h.c[id] || IDLE, STEP / 1000, this.track, at);
+      hits[id] = Math.max(m.hit, this.bump(m));
+    }
+    if (this.meta.collisions)
+      for (let i = 0; i < list.length; i++)
+        for (let j = i + 1; j < list.length; j++) if (at > Math.max(list[i][1].resetAt, list[j][1].resetAt) + 1500) P.collide(list[i][1], list[j][1]);
+    return hits;
   }
   // Versatz zwischen angezeigter und neuer Lage merken; er klingt dann weich ab
   shift(id, v, e) {
@@ -201,58 +217,59 @@ export class OnlineSession {
     }
     return o;
   }
-  reconcile(p, at) {
-    const N = Math.floor((at - this.startsAt) / STEP), v = this.cars.get(this.net.id);
-    this.me = { ...P.newCar({}), ...p, hit: 0 };
+  reconcile(mine, players, at) {
+    const N = Math.floor((at - this.startsAt) / STEP);
+    this.me = new Map(mine.map((id) => [id, { ...P.newCar({}), ...players[id], hit: 0 }]));
     while (this.hist.length && this.hist[0].n <= N) this.hist.shift();
     if (!this.hist.length) this.n = Math.max(this.n, N);
-    for (const h of this.hist) {
-      P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + h.n * STEP);
-      this.bump(this.me);
+    for (const h of this.hist) this.advance(h);
+    for (const [id, m] of this.me) {
+      const v = this.cars.get(id), s = this.sub.get(id) || { x: 0, z: 0, h: 0 };
+      this.shift(id, { x: v.x - s.x, z: v.z - s.z, heading: v.heading - s.h }, m);
     }
-    this.shift(this.net.id, { x: v.x - (this.sx || 0), z: v.z - (this.sz || 0), heading: v.heading - (this.sh || 0) }, this.me);
   }
-  reset() {
-    this.net.socket.emit("input", { roundId: this.round.id, action: "reset" });
+  reset(id) {
+    this.net.socket.emit("input", { roundId: this.round.id, action: "reset", n: seatOf(id) });
   }
   lights(id, value) {
-    this.net.socket.emit("input", { roundId: this.round.id, action: "lights", value });
+    this.net.socket.emit("input", { roundId: this.round.id, action: "lights", value, n: seatOf(id) });
   }
   update(dt, controls) {
-    if (!this.snap || !this.cars.has(this.net.id)) return;
-    const id = this.net.id, p = this.snap.data.players[id], now = this.now(), c = { ...IDLE, ...controls[id] };
+    if (!this.snap || !this.humans.some((id) => this.cars.has(id))) return;
+    const players = this.snap.data.players, now = this.now(), mine = this.phase === "playing" && now >= this.startsAt ? this.humans.filter((id) => players[id] && this.cars.has(id)) : [];
     for (const v of this.cars.values()) v.hit = 0;
     this.roll(dt);
-    const own = this.predicts(p) && now >= this.startsAt;
-    if (own) {
-      const at = now + this.lead() - this.startsAt, target = Math.floor(at / STEP);
+    if (mine.length) {
+      const at = now + this.lead() - this.startsAt, target = Math.floor(at / STEP), c = Object.fromEntries(this.humans.map((id) => [id, { ...IDLE, ...controls[id] }])), hit = {};
       if (target - this.n > 30) (this.n = target - 1), (this.hist.length = 0);
-      this.me ??= { ...P.newCar({}), ...p };
-      let hit = 0;
+      for (const id of mine) if (!this.me.has(id)) this.me.set(id, { ...P.newCar({}), ...players[id] });
       while (this.n < target) {
         this.n++;
-        const h = { n: this.n, c: { ...c, seq: this.n } };
+        const h = { n: this.n, c: Object.fromEntries(mine.map((id) => [id, { ...c[id], seq: this.n }])) };
         this.hist.push(h);
-        P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + this.n * STEP);
-        hit = Math.max(hit, this.me.hit, this.bump(this.me));
+        for (const [id, v] of Object.entries(this.advance(h))) hit[id] = Math.max(hit[id] || 0, v);
       }
       if (this.hist.length > 90) this.hist.splice(0, this.hist.length - 90);
-      const key = `${c.drift}${c.tilt}${Math.sign(c.throttle)}${Math.round(c.axis * 4)}`, t = performance.now();
+      // Alle Fahrer dieses PCs in einem Paket
+      const [first, ...mates] = this.humans.map((id) => ({ axis: c[id].axis, throttle: c[id].throttle, drift: c[id].drift, tilt: c[id].tilt }));
+      const key = [first, ...mates].map((e) => `${e.drift}${e.tilt}${Math.sign(e.throttle)}${Math.round(e.axis * 4)}`).join(), t = performance.now();
       if (t - this.sent > 33 || (key !== this.lastKey && t - this.sent > 12)) {
         this.sent = t;
         this.lastKey = key;
-        this.net.socket.emit("input", { roundId: this.round.id, kind: "controls", axis: c.axis, throttle: c.throttle, drift: c.drift, tilt: c.tilt, seq: this.n });
+        this.net.socket.emit("input", { roundId: this.round.id, kind: "controls", ...first, seq: this.n, ...(mates.length && { mates }) });
       }
-      const v = this.cars.get(id), m = this.me, sub = Math.min(STEP, Math.max(0, at - this.n * STEP)) / 1000;
-      Object.assign(v, p, m, { hit, score: p.score, chain: p.chain });
-      // Zwischenbild bis zum nächsten Takt; beim Abgleich wieder abgezogen
-      v.x += this.sx = m.vx * sub;
-      v.z += this.sz = m.vz * sub;
-      v.heading += this.sh = m.yaw * sub;
-      this.ease(id, v, dt);
-    } else this.sx = this.sz = this.sh = 0;
-    for (const [oid, q] of Object.entries(this.snap.data.players)) {
-      if (oid === id && own) continue;
+      const sub = Math.min(STEP, Math.max(0, at - this.n * STEP)) / 1000;
+      for (const id of mine) {
+        const v = this.cars.get(id), m = this.me.get(id), p = players[id];
+        // Zwischenbild bis zum nächsten Takt; beim Abgleich wieder abgezogen
+        const s = { x: m.vx * sub, z: m.vz * sub, h: m.yaw * sub };
+        Object.assign(v, p, m, { hit: hit[id] || 0, score: p.score, chain: p.chain, x: m.x + s.x, z: m.z + s.z, heading: m.heading + s.h });
+        this.sub.set(id, s);
+        this.ease(id, v, dt);
+      }
+    } else this.sub.clear();
+    for (const [oid, q] of Object.entries(players)) {
+      if (mine.includes(oid)) continue;
       const v = this.cars.get(oid);
       if (!v) continue;
       Object.assign(v, q, this.ahead(q), { hit: q.hitAt !== v.shown && v.shown !== undefined ? 4 : 0, shown: q.hitAt });
