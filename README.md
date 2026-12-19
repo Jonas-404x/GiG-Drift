@@ -25,6 +25,7 @@ Danach http://localhost:8095 öffnen (anderer Port: Umgebungsvariable `PORT`). F
 | Blinker links, rechts, beide | Q, E, X | Q, E, X | Num 4, 6, 8 | |
 | Blitzer | F | F | Num 7 | Steuerkreuz oben |
 | Unterboden, Hupe | N, G | N, G | Num ×, Num + | |
+| Karte mit Routen | M | M | | Back |
 | Pause | Esc | Esc | Esc | Start |
 
 Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
@@ -63,6 +64,9 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/js/engine-audio.js` | Tonsystem und einfacher Ersatzklang |
 | `public/js/yard.js`, `world.js` | Hafenplatz, Neon Bay und Pass |
 | `public/js/sky.js` | Tageszeiten: Himmel, Sonne, Dunst, Laternen |
+| `public/js/map.js`, `trail.js` | Große Karte, Minimap, Routen und Wegpfeile. Das Kartenbild entsteht beim Laden aus den Streckendaten, passt also auch nach Änderungen an der Stadt |
+| `public/js/clouds.js`, `glass.js` | Ziehende Wolken, spiegelnde Fenster |
+| `public/js/ao.js` | Nur auf Hoch: Schatten in Ecken, Spiegelungen auf nassem Asphalt |
 | `public/js/cheap.js` | Billige Materialien für Potato |
 | `public/js/backdrop.js` | Nachtkulisse hinter Menü und Garage |
 | `public/js/account.js`, `stats.js` | GiG-Konto und Fahrstatistik, siehe [ACCOUNT-INTEGRATION.md](ACCOUNT-INTEGRATION.md) |

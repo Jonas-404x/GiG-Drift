@@ -380,6 +380,14 @@ function extraMats() {
 }
 
 export const BAY_FLASH = 0.7;
+/* Schatten wirft nur, was man dem Umriss ansieht. Schrauben, Sitze und Lampen stecken ohnehin im Schatten der Karosserie,
+   kosten aber je Auto und Ansicht einen eigenen Zeichenvorgang. */
+const HIDDEN = /interior|seat|cinture|alcantara|carpet|dash|gauge|strut|details|under|lamp|light|chrome|mirror|intcool|bolt|disc|caliper/i;
+function shapesShadow(m) {
+  if (/^(tyre|rim)$/.test(m.material.name || m.userData.role)) return true;
+  m.geometry.boundingSphere ?? m.geometry.computeBoundingSphere();
+  return m.geometry.boundingSphere.radius > 0.28 && !HIDDEN.test(m.userData.role || m.material.name);
+}
 export class Car {
   /* own = Auto eines Fahrers vor diesem Bildschirm: nur dort laufen Instrumente und Würfel */
   constructor(model, look, q = 2, base = "models/", reflection = null, own = true, potato = false) {
@@ -656,6 +664,7 @@ export class Car {
     if (this.isFar) (this.isFar = null), this.setFar(true);
     this.group.traverse((m) => {
       if (m.isMesh && !m.material.transparent && !m.material.stencilWrite) onCar(m.material);
+      if (m.isMesh && m.castShadow && !shapesShadow(m)) m.castShadow = false;
     });
   }
   fitParts(l, P, B) {

@@ -66,7 +66,6 @@ export function cityGlow({ city, root, inst, anim, M }) {
     g.fillRect(0, 0, w, h);
   });
   const inner = new THREE.MeshBasicMaterial({ map: window_, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor });
-  inner.color.set("#ffc27a").multiplyScalar(9);
   const panes = inst(new THREE.PlaneGeometry(1, 1), inner, shops, (p, d) => {
     const v = p.d + 0.42, x = p.x + p.tz * v, z = p.z - p.tx * v;
     d.position.set(x, H(x, z) + 1.75, z);
@@ -76,7 +75,8 @@ export function cityGlow({ city, root, inst, anim, M }) {
   if (panes) {
     panes.receiveShadow = false;
     panes.renderOrder = 2;
-    anim.push(() => (panes.visible = !!M.lit));
+    // Je dunkler es draußen ist, desto mehr hebt sich der Laden ab
+    anim.push(() => (panes.visible = !!M.lit) && inner.color.set("#ffc27a").multiplyScalar(1.6 + 7 * (M.night || 0)));
   }
 
   root.traverse((o) => {

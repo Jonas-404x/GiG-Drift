@@ -167,7 +167,7 @@ export class Race {
     // Namen nur über Menschen, sonst wird es unübersichtlich
     if (!e.bot && (!me || n > 1) && this.opt?.names !== false) car.group.add((car.tag = nameTag(e.name)));
     this.cars.set(e.id, car);
-    if (!me) loadCar(e.look.car, "far", this.base).then((m) => car.addFar(m), () => {});
+    if (!me || n > 1) loadCar(e.look.car, "far", this.base).then((m) => car.addFar(m), () => {});
   }
   remove(id) {
     const c = this.cars.get(id);
@@ -229,6 +229,8 @@ export class Race {
           const s = S.cars.get(id), y = this.ground(s).y;
           this.world.follow(s.x, y, s.z);
           for (const [cid, c] of this.cars) {
+            // Geteilter Bildschirm: jede Ansicht zeichnet nur die Autos in ihrer Nähe in voller Güte
+            if (n > 1) c.setFar(cid !== id && cam.camera.position.distanceTo(c.group.position) > this.reach() * 0.35);
             // Vom Fahrersitz aus soll das Licht unter dem Auto nicht durch den Boden scheinen
             if (c.neon) c.neon.visible = !!c.look.glow && !c.neonOff && !(cid === id && cam.mode === 3);
             if (!c.tag) continue;
@@ -339,6 +341,10 @@ export class Race {
     }, dt);
     e.shift = s.shiftAt;
   }
+  /* Ab dieser Entfernung reicht ein Auto mit weniger Einzelheiten */
+  reach() {
+    return this.potato ? 13 : [20, 30, 45][this.gfx.q];
+  }
   step(dt, first) {
     const S = this.session, controls = {}, mouse = this.input.takeLook();
     // Im Splitscreen gehört die Maus der Ansicht, in der geklickt wurde
@@ -407,12 +413,7 @@ export class Race {
     }
     for (const v of this.views) v.cam.camera.far = this.potato ? 420 : 2600;
     // Andere Autos ab einer gewissen Entfernung einfacher zeichnen; kleiner Puffer, damit nichts hin und her springt
-    const reach = this.potato ? 13 : [20, 30, 45][this.gfx.q];
-    for (const c of this.cars.values()) {
-      if (!c.far) continue;
-      const p = c.group.position, d = Math.min(...this.views.map((v) => v.camera.position.distanceTo(p)));
-      c.setFar(d > reach + (c.isFar ? -2 : 2));
-    }
+    if (this.views.length === 1) for (const c of this.cars.values()) c.setFar(this.views[0].camera.position.distanceTo(c.group.position) > this.reach() + (c.isFar ? -2 : 2));
     this.cones?.update(dt, list.map((l) => l.s));
     if (this.traffic) {
       this.traffic.update(dt, S.traffic, this.views.map((v) => v.camera), H.xz, this.world.mood.lit);

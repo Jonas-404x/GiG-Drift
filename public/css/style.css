@@ -402,6 +402,10 @@ nav .gate:active { translate: 0 4px; scale: 1; box-shadow: 0 1px 0 #0c0706; }
   .rail button { width: auto; min-width: 62px; min-height: 52px; flex: 1 0 auto; }
   [data-screen="home"] #panel { max-height: 84dvh; }
   .gates { gap: 10px; }
+  /* Schmale Kacheln: Bild über dem Text statt daneben */
+  nav .gate:not(.big) { aspect-ratio: 1.75; }
+  .gate:not(.big) .art { top: 8px; right: 12px; width: 46%; height: 40%; }
+  .gate:not(.big) small { max-width: none; }
   #tools.swapcar strong { min-width: 0; flex: 1; font-size: 21px; }
   #tools .arrow { flex: none; width: 46px; min-width: 46px; height: 46px; }
   #ring { left: 50%; top: 27%; }

@@ -898,7 +898,7 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
       });
       return out;
     };
-    const glass = [], wet = (L) => (track.lot?.city ? 0.75 * (L.night || 0) + (L.lit ? 0.25 : 0) : 0);
+    const glass = [], wet = (L) => (track.lot?.city || city ? 0.75 * (L.night || 0) + (L.lit ? 0.25 : 0) : 0);
     scene.userData.wet = wet(M);
     /* Uhrzeit umstellen, auch mitten in der Fahrt. -1 = wie die Strecke gedacht ist */
     const setTime = (hour) => {

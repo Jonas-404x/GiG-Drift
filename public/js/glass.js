@@ -17,7 +17,7 @@ export function addGlass(material) {
         diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * .6 + vec3( .2, .22, .25 ), pane * ( .25 + .75 * uDay ) );
       }`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, .07, pane );")
-      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix( metalnessFactor, .72, pane );")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix( metalnessFactor, mix( .3, .72, uDay ), pane );")
       // Keine Scheibe sitzt genau wie die nächste: jede spiegelt eine Spur anders
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
       { vec2 k = floor( vMapUv * 16. ); vec3 j = fract( sin( vec3( dot( k, vec2( 12.99, 78.23 ) ), dot( k, vec2( 39.35, 11.13 ) ), dot( k, vec2( 73.16, 52.24 ) ) ) ) * 43758.5 ) - .5; normal = normalize( normal + j * .05 * pane ); }`);
