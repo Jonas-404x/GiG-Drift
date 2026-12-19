@@ -6,6 +6,9 @@ import {streets} from "./midori-roads.js";
 import {art} from "./midori-art.js";
 import {signage,signUV} from "./midori-signs.js";
 import {paintBuilding} from "./midori-buildings.js";
+import {paintWorkshop} from "./midori-workshop.js";
+import {publicSpaces} from "./midori-public.js";
+import {landscape} from "./midori-landscape.js";
 import {buildHorizon,buildWater} from "./coast.js";
 const TAU=Math.PI*2;
 export function cityHeight(track){
@@ -91,9 +94,13 @@ export function buildTown({track,add,root,inst,anim,q}){
   function face(buf,pt,a,b,y,h,tex){
     buf.quad(pt(a[0],y,a[1]),pt(b[0],y,b[1]),pt(b[0],y+h,b[1]),pt(a[0],y+h,a[1]),tex);
   }
-  const lamps=[],tyres=[];
+  const lamps=[],tyres=[],pub=publicSpaces({c,add,root,inst,Quads,frame,tile,beam,q});
   for(const p of c.plots){
     const {x,z,w,d,kind,floors}=p,{pt,box}=frame(p),{basic,detail,light}=tile(x,z);
+    if(p.garage){paintWorkshop({p,c,b:tile(x,z),frame,beam,q,lamps,tyres,add,root,inst,Quads});continue}
+    if(kind==="landscape")continue;
+    if(kind==="median"){pub.median(p);continue}
+    if(kind==="container"){pub.container(p);continue}
     if(kind==="pump"){
       const y=Y(x,z),roof=Y(-126,-18)+6.25,group=tile(x,z),{sign,vertical,glass}=group;
       const red=tone(0xb22f28),cream=tone(0xf1eddf),grey=tone(0x606b72),blue=tone(0x293f51);
@@ -187,17 +194,24 @@ export function buildTown({track,add,root,inst,anim,q}){
   const stripe=(a,b,width,col=white,h=.028)=>{
     const dx=b[0]-a[0],dz=b[1]-a[1],f=width*.5/Math.hypot(dx,dz);
     if(!isFinite(f))return;
-    const at=(p,s)=>{const x=p[0]+s*dz*f,z=p[1]-s*dx*f;return [x,Y(x,z)+h,z]};
-    paint.quad(at(a,1),at(a,-1),at(b,-1),at(b,1),undefined,col);
+    const at=(p,s)=>{const x=p[0]+s*dz*f,z=p[1]-s*dx*f;return [x,c.surfaceHeight(x,z)+h,z]};
+    const v=[at(a,1),at(a,-1),at(b,-1),at(b,1)];
+    if(v.some(([x,y,z])=>c.field(x,z).d>-.15))return;
+    if(c.field((a[0]+b[0])/2,(a[1]+b[1])/2).d>-.15)return;
+    paint.quad(...v,undefined,col);
   };
   function offset(path,i,t){
     const p=path[i],a=path[Math.max(0,i-1)],b=path[Math.min(path.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],r=t/Math.hypot(dx,dz);
     return [p[0]+dz*r,p[1]-dx*r];
   }
-  const drains=[],covers=[],letters=new Quads();
+  const drains=[],covers=[],letters=new Quads(),tactile=new Quads();
   for(const s of c.streets){
     const {points:p,width:w,type}=s,end=p.length-1,circle=type==="round",alley=type==="alley";
-    const line=(i,u,width,col)=>stripe(offset(p,i,u),offset(p,i+1,u),width,col);
+    const line=(i,u,width,col)=>{
+      const a=offset(p,i,u),b=offset(p,i+1,u),m=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+      if([a,b,m].some(v=>c.field(...v,s).d<1.10))return;
+      stripe(a,b,width,col);
+    };
     for(let i=0;i<end;i++){
       const [x,z]=p[i],d=c.field(x,z,s).d;
       if(d<1.6)continue;
@@ -206,6 +220,16 @@ export function buildTown({track,add,root,inst,anim,q}){
         else if(type==="pass"||i%3!==0)line(i,0,.15,type==="pass"?orange:white);
       }
       for(const side of [-1,1]){
+        // Tactile yellow guidance blocks on broad city sidewalks, with
+        // breaks at driveways and junctions. No change to physical curb.
+        if(!circle&&!alley&&s.walk>2.2&&z>-320&&z<370){
+          const u0=side*(w+Math.min(s.walk*.51,1.64)),a=offset(p,i,u0),b=offset(p,i+1,u0);
+          const corners=[offset(p,i,u0-.17),offset(p,i,u0+.17),offset(p,i+1,u0+.17),offset(p,i+1,u0-.17)];
+          if(corners.every(v=>{const f=c.field(...v);return f.d>.51&&f.outer<-.1&&c.field(...v,s).d>1.0})){
+            const len=Math.hypot(b[0]-a[0],b[1]-a[1]);
+            tactile.quad(...corners.map(([x,z])=>[x,c.surfaceHeight(x,z)+.022,z]),[0,0,1,0,1,len/.36,0,len/.36]);
+          }
+        }
         const u=(w-.45)*side,edge=offset(p,i,u);
         if(c.field(...edge,s).d<1.5)continue;
         if(!alley||side===1)line(i,u,.125,white);
@@ -229,7 +253,7 @@ export function buildTown({track,add,root,inst,anim,q}){
         const corners=[pt(u-.72,-21.5),pt(u+.72,-21.5),pt(u+.72,-15.0),pt(u-.72,-15.0)];
         if(corners.every(p=>c.field(...p).d<-.5&&c.field(...p,s).d>2)){
           const tex=(type==='ave'||type==='main')?[0,0,.5,0,.5,1,0,1]:[.5,0,1,0,1,1,.5,1];
-          letters.quad(...corners.map(([x,z])=>[x,H(x,z)+.032,z]),tex);
+          letters.quad(...corners.map(([x,z])=>[x,c.surfaceHeight(x,z)+.032,z]),tex);
         }
       }
       if(c.field(...pt(u,-11),s).d>3){
@@ -242,17 +266,37 @@ export function buildTown({track,add,root,inst,anim,q}){
     const s=lot.shop;if(!s)continue;
     const side=s.tx?lot.w:lot.d,deep=s.tx?lot.d:lot.w;
     const pos=(u,v)=>[lot.x+s.tx*u-s.tz*v,lot.z+s.tz*u+s.tx*v];
-    for(const sign of [-1,1])for(let i=-deep+10;i<deep-10;i+=2.95){
-      const a=pos((side-3.8)*sign,i),b=pos((side-9.2)*sign,i);
-      if(c.field(...a,lot).d<2||c.field(...b,lot).d<2)continue;
-      stripe(a,b,.12);stripe(a,pos((side-3.8)*sign,i+.74),.12);
-    }
-    if(["dock","meet","tuning"].includes(lot.kind)){
+    if(lot.id==="drift"){
       for(let j=0;j<3;j++){
         const point=t=>pos(Math.cos(t)*(15+2*j+Math.sin(3*t+j)),Math.sin(t)*(12+2*j)+j*.66);
         for(let i=0;i<65;i++)if(i<42||j===2)stripe(point(i*TAU/65),point((i+1)*TAU/65),.23,tone(0x302f33),.018);
       }
     }
+  }
+  // Geometry and traffic placement consume exactly the same stall records.
+  // Mark the back, two sides, and a small Japanese wheel guide. Aisles remain open.
+  for(const slot of c.parkingSlots){
+    const dx=Math.sin(slot.heading),dz=Math.cos(slot.heading),[x,z]=slot.center;
+    const at=(u,v)=>[x+dz*u+dx*v,z-dx*u+dz*v],w=slot.width*.5-.035,d=slot.length*.5;
+    const col=slot.lot==="wharf"?tone(0xc9bb96):white;
+    for(const dir of [-1,1])stripe(at(dir*w,-d),at(dir*w,d),.095,col);
+    stripe(at(-w,d),at(w,d),.11,col);
+    if(slot.parkedSuggested)stripe(at(-.65,d-.55),at(.65,d-.55),.08,tone(0x9a988e));
+  }
+  if(c.garage){
+    const p=c.lots.find(l=>l.id==="tune").shop;
+    const pos=(u,v)=>c.loc(p,u,v);
+    stripe(pos(0,-p.d-11),pos(0,-p.d-4.1),.31,white);
+    for(const dir of [-1,1])stripe(pos(0,-p.d-4.1),pos(dir*1.25,-p.d-6.1),.31,white);
+  }
+  if(tactile.p.length){
+    const tex=canvasTex(128,128,(g,w,h)=>{
+      g.fillStyle="#c6a63e";g.fillRect(0,0,w,h);g.fillStyle="#a0862f";g.fillRect(0,0,w,3);g.fillRect(0,0,3,h);
+      for(let x=13;x<123;x+=27){g.fillStyle="#f1d66b";g.fillRect(x,8,7,112);g.fillStyle="#947d28";g.fillRect(x+7,8,3,112)}
+    },{repeat:[1,1],aniso:8});
+    const m=new THREE.MeshStandardMaterial({map:tex,roughness:.92,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+    if(q){m.bumpMap=tex;m.bumpScale=.008}
+    add(tactile.geo(),m,false).name="Midori tactile pavement";
   }
   add(paint.geo(),new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.8,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
   const roadText=canvasTex(256,768,(g)=>{
@@ -278,6 +322,9 @@ export function buildTown({track,add,root,inst,anim,q}){
   const trees=[[],[],[]],bulbs=[];
   for(const p of c.props){
     const {x,z,kind,variant:v}=p,y=H(x,z),{pt,box}=frame(p),{basic,detail,light}=tile(x,z);
+    if(kind==="delineator"){
+      box(basic,0,y-.06,0,.19,1.00,.19,white);box(detail,0,y+.61,0,.205,.17,.205,black);box(light,0,y+.66,-.108,.145,.08,.028,warm);box(light,0,y+.66,.108,.145,.08,.028,coral);continue;
+    }
     if(kind==="tree"){
       const k=z< -310?1:v<.16?2:0;
       trees[k].push([x,y,z,(k===1?1.05:.75)+R()*.48,R()*TAU]);continue;
@@ -463,17 +510,19 @@ export function buildTown({track,add,root,inst,anim,q}){
   }
 
 
-  // A continuous sea wall follows the island contour, far outside every street.
-  for(let i=0;i<c.shore.length;i++){
-    const [x,z]=c.shore[i],[u,v]=c.shore[(i+1)%c.shore.length];
-    const n=Math.ceil(Math.hypot(u-x,v-z)/6),at=(k,h)=>{const a=x+(u-x)*k/n,b=z+(v-z)*k/n;return [a,Y(a,b)+h,b]};
+  // Harbor seawalls are limited to the engineered quay. Beaches have
+  // a proper shore profile, northern cliffs are terrain/rock instead.
+  for(const e of c.coastSegments){
+    if(e.kind!=="quay")continue;
+    const [x,z]=e.a,[u,v]=e.b,n=Math.ceil(Math.hypot(u-x,v-z)/6),at=(k,h)=>{const a=x+(u-x)*k/n,b=z+(v-z)*k/n;return [a,c.surfaceHeight(a,b)+h,b]};
     for(let j=0;j<n;j++){
-      const a=at(j,.82),b=at(j+1,.82),{basic,light}=tile(a[0],a[2]);
-      basic.quad([a[0],-5,a[2]],[b[0],-5,b[2]],b,a,undefined,steel);
-      beam(basic,a,b,.56,mist);
-      if(j%4===0)beam(light,a,[a[0],a[1]+.45,a[2]],.2,warm);
+      const a=at(j,.20),b=at(j+1,.20),{basic,detail}=tile(a[0],a[2]);
+      basic.quad([a[0],-2.4,a[2]],[b[0],-2.4,b[2]],b,a,undefined,steel);
+      beam(basic,a,b,.30,mist);
+      if(j%3===0)basic.box(a[0],a[1]-.02,a[2],.54,.46,.54,black);
     }
   }
+  landscape({c,add,root,inst,Quads,frame,tile,beam,q});
   for(const [x,z] of [[-255,837],[-157,837],[358,695],[493,727],[592,699]]){
     const {basic,light}=tile(x,z);
     basic.box(x,-4,z,64,6.6,50,steel);
@@ -490,6 +539,7 @@ export function buildTown({track,add,root,inst,anim,q}){
     basic.box(x,36,z,16,5,7,brick);
     light.box(x,37,z-3.6,12,1.4,.22,warm);
   }
+  pub.finish();
   buildWater({add,anim});
   buildHorizon({root,anim,q});
 

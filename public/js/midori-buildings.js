@@ -24,7 +24,7 @@ export function paintBuilding({p,c,b,frame,beam,q,lamps,tyres}){
  const base=house?0:special||shed?5.8:bar?3.7:4.15;
  const levels=special||shed?0:floors;
  const corners=[[w,-d],[-w,-d],[-w,d],[w,d]];
- const ys=corners.map(v=>c.elevation(...c.loc(p,...v))),lo=Math.min(...ys)-.45,y=Math.max(...ys)+.02;
+ const ys=corners.map(v=>c.surfaceHeight(...c.loc(p,...v))),lo=Math.min(...ys,p.floor??Infinity)-.36,y=p.floor??Math.max(...ys)+.02;
  const top=y+base+levels*3.1;
  // Local side coordinates. The f() plane looks out across the street
  // and width is consistent with the physical sign, window or shutter.
@@ -259,6 +259,16 @@ export function paintBuilding({p,c,b,frame,beam,q,lamps,tyres}){
    B(detail,0,h+.25,-.71,w*1.52,.62,.1,cedar);
    B(detail,0,h+.91,-.71,w*1.52,.06,.11,ink);
    for(let u=-w*.68;u<w*.70;u+=.65)B(detail,u,h+.21,-.71,.075,.74,.1,ink);
+   // Sliding wooden screens, small porch lights and fascia on the compact homes.
+   const bayW=Math.min(2.4,w*.63);
+   if(p.style%2===0){
+     B(basic,w*.42,y+.61,.034,bayW,1.52,.11,cedar);
+     B(gl,w*.42,y+.75,-.038,bayW-.20,1.23,.035,C(0x687d83));
+     for(let k=0;k<6;k++)B(detail,w*.42+(k-2.5)*bayW*.153,y+.71,-.09,.043,1.31,.064,cedar);
+     B(detail,w*.42,y+2.15,-.21,bayW+.25,.13,.61,roof);
+   }
+   B(detail,-w*.49+.63,y+1.91,-.14,.20,.32,.13,ink);
+   B(light,-w*.49+.63,y+1.99,-.22,.15,.13,.035,warm);
    if(p.style%3===0){
      B(detail,w*.62,y+.17,-.12,.62,.75,.46,cedar);
      B(detail,w*.62,y+.81,-.12,.72,.09,.52,ivory);
@@ -297,6 +307,29 @@ export function paintBuilding({p,c,b,frame,beam,q,lamps,tyres}){
      for(let i=0;i<4;i++){const u=(i-1.5)*w*.36;box(detail,u,top+.26,d*.54,w*.22,.32,d*.24,glass)}
    }
    if(office){
+     // Different tower crowns and set-back rooftop storeys break up the
+     // uniform row of rectangular silhouettes without moving any plot.
+     if(p.style%3===1){
+       const ww=w*.54,dd=d*.52,hh=5.8,oy=top+.23;
+       box(basic,-w*.16,oy,d*.12,ww*2,hh,dd*2,facade);
+       for(const a of [-1,1]){
+         for(let j=0;j<2;j++){
+           for(let k=0;k<4;k++){
+             const u=-w*.16-ww+(k+.5)*ww*.5;
+             box(gl,u,oy+j*2.7+.28,d*.12+a*(dd+.02),ww*.41,2.24,.045,glass);
+           }
+           box(detail,-w*.16,oy+j*2.7+.18,d*.12+a*(dd+.055),ww*2,.09,.16,steel);
+         }
+       }
+       box(basic,-w*.16,oy+hh,d*.12,ww*2+.24,.25,dd*2+.24,steel);
+     }else if(p.style%3===2){
+       const h=4.5;
+       for(const a of [-1,1]){
+         box(basic,a*w*.67,top+.20,d*.13,.24,h,d*.78,steel);
+         box(basic,a*w*.67,top+.20+h,d*.13,1.12,.23,d*.84,concrete);
+       }
+       for(let j=0;j<4;j++)box(detail,0,top+.3+j*.97,d*.51,w*1.35,.12,.15,steel);
+     }
      box(basic,-w*.55,top+.23,0,w*.34,1.1,d*.4,steel);
      box(detail,-w*.55,top+1.34,0,.15,2.9,.15,ink);
      box(light,-w*.55,top+4.22,0,.16,.19,.16,redLED);
