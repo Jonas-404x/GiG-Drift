@@ -919,7 +919,8 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
       }
       // Ferne Berge: nachts nicht nur dunkler, sondern auch kühler
       const dark = L.plain ? 0 : L.night || 0;
-      for (const [m, c] of G.far) if (m.color) (m.color.copy(c).multiplyScalar(L.amb), (m.color.r *= 1 - dark * 0.45), (m.color.g *= 1 - dark * 0.2), (m.color.b *= 1 + dark * 0.35));
+      const noon = L.plain ? 0 : clamp((L.amb - 1) * 4, 0, 1); // mittags steht er blaugrau im Dunst
+      for (const [m, c] of G.far) if (m.color) (m.color.copy(c).multiplyScalar(L.amb), (m.color.r *= 1 - dark * 0.45 - noon * 0.36), (m.color.g *= 1 - dark * 0.2), (m.color.b *= 1 + dark * 0.35 + noon * 0.22));
       // In der Stadt machen nachts die Laternen das Licht, nicht der Himmel
       if (track.lot?.city && !potato) hemi.intensity *= 1 - dark * 0.3;
       for (const [l, i] of G.lamp) l.intensity = i * on;
