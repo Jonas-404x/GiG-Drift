@@ -84,9 +84,9 @@ nav .main .jp { color: #ffe0d2; }
 .tiles.wide .pic { aspect-ratio: 16 / 9; }
 /* Teile: Übersicht mit einer Zeile je Bauteil, dahinter eine Seite nur für dieses Teil */
 .kit { display: grid; gap: 6px; flex: none; }
-[data-screen="garage"] :is(.cars button, .tile, .kit button, .slides, .fold) { background: rgb(42 26 21 / .9); }
-[data-screen="garage"] :is(.cars button, .tile, .kit button):hover { background: rgb(58 37 30 / .94); }
-[data-screen="garage"] [role="radio"][aria-checked="true"]:is(.cars button, .tile) { background: rgb(92 34 24 / .94); }
+:is([data-screen="garage"],[data-screen="shop"]) :is(.cars button, .tile, .kit button, .slides, .fold) { background: rgb(42 26 21 / .9); }
+:is([data-screen="garage"],[data-screen="shop"]) :is(.cars button, .tile, .kit button):hover { background: rgb(58 37 30 / .94); }
+:is([data-screen="garage"],[data-screen="shop"]) [role="radio"][aria-checked="true"]:is(.cars button, .tile) { background: rgb(92 34 24 / .94); }
 .kit button { display: grid; grid-template-columns: 84px minmax(0, 1fr) 20px; align-items: center; gap: 14px; padding: 7px 14px 7px 7px; border-radius: var(--r); background: var(--fill); text-align: left; transition: background .15s, scale .15s; }
 .kit button:hover { background: var(--fill-2); }
 .kit button > span:nth-child(2) { display: grid; line-height: 1.3; }
@@ -255,7 +255,7 @@ body.held #hud { opacity: 0; }
 .more div { display: flex; align-items: center; gap: 10px; }
 
 /* Seitenleiste mit Symbolen: Garage und Einstellungen. Kopf und Leiste stehen fest, nur der Inhalt rollt. */
-[data-screen="garage"] #panel, [data-screen="settings"] #panel { justify-content: flex-start; width: min(540px, 100%); height: 100dvh; padding-left: max(28px, env(safe-area-inset-left)); }
+:is([data-screen="garage"],[data-screen="shop"]) #panel, [data-screen="settings"] #panel { justify-content: flex-start; width: min(540px, 100%); height: 100dvh; padding-left: max(28px, env(safe-area-inset-left)); }
 .split { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 18px; flex: 1; min-height: 0; }
 .rail { display: flex; flex-direction: column; gap: 4px; align-self: start; padding: 5px; border-radius: 20px; background: rgb(44 27 21 / .78); max-height: 100%; overflow-y: auto; scrollbar-width: none; }
 .rail button { display: grid; justify-items: center; align-content: center; gap: 4px; width: 70px; min-height: 64px; border-radius: 15px; color: var(--soft); font-size: 12px; font-weight: 600; transition: background .15s, color .15s, scale .15s; flex: none; }
@@ -347,6 +347,15 @@ nav .gate:active { translate: 0 4px; scale: 1; box-shadow: 0 1px 0 #0c0706; }
 @keyframes count { 0% { opacity: 0; transform: scale(1.14); } 18%, 60% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(.96); } }
 .h-note { position: absolute; left: 50%; top: 34%; translate: -50%; padding: .3em .9em; border-radius: 12px; background: rgb(20 12 10 / .72); font-weight: 600; font-size: calc(var(--u) * 1.9); opacity: 0; transition: opacity .25s; white-space: nowrap; }
 .h-note.on { opacity: 1; }
+/* Kita Works: Angebot in der Arbeitszone */
+.h-offer { position: absolute; left: 50%; bottom: 17%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 20px 0 10px; border-radius: 16px; background: rgb(20 12 10 / .82); color: var(--cream); font-size: 17px; font-weight: 600; white-space: nowrap; translate: -50% 8px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .25s var(--out), translate .25s var(--out), visibility .25s; }
+.h-offer.on { opacity: 1; translate: -50%; visibility: visible; pointer-events: auto; }
+.h-offer kbd { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 8px; border-radius: 9px; background: var(--cream); color: var(--ink); font: inherit; font-weight: 700; }
+#ui.over[data-screen="shop"]::before { display: none; }
+#ui.over[data-screen="shop"] { background: linear-gradient(90deg, rgb(20 12 10 / .82), rgb(20 12 10 / .5) 32%, transparent 52%); }
+.deal { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; align-items: start; flex: none; }
+.deal .row { min-height: 54px; justify-content: center; font-weight: 600; }
+.at { padding-left: 4px; }
 .h-note.big { font-size: calc(var(--u) * 4); font-weight: 700; font-style: italic; background: none; }
 .h-note.bad { background: rgb(168 42 22 / .9); }
 .h-tacho { position: absolute; right: max(calc(var(--u) * 1.4), env(safe-area-inset-right)); bottom: max(calc(var(--u) * 1), env(safe-area-inset-bottom)); width: calc(var(--u) * 19); height: calc(var(--u) * 19); }
@@ -397,7 +406,7 @@ nav .gate:active { translate: 0 4px; scale: 1; box-shadow: 0 1px 0 #0c0706; }
   #tools { left: 10px; right: 10px; bottom: auto; top: max(10px, env(safe-area-inset-top)); translate: none; overflow-x: auto; scrollbar-width: none; }
   #tools button { min-width: 58px; min-height: 50px; padding: 0 6px; flex: 1 0 auto; }
   #sit { top: calc(max(10px, env(safe-area-inset-top)) + 72px); right: 10px; min-height: 46px; }
-  [data-screen="garage"] #panel, [data-screen="settings"] #panel { height: 62dvh; padding-left: 16px; }
+  :is([data-screen="garage"],[data-screen="shop"]) #panel, [data-screen="settings"] #panel { height: 62dvh; padding-left: 16px; }
   .over[data-screen="settings"] #panel { height: 100dvh; max-height: none; }
   .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
   .rail { flex-direction: row; max-height: none; overflow-x: auto; align-self: stretch; }

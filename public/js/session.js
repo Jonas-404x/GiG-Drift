@@ -121,6 +121,7 @@ export class OnlineSession {
     this.phase = room.phase;
     this.round = room.round;
     // Wer in der Werkstatt war, sieht jetzt anders aus
+    this.dressed = (this.dressed || 0) + 1;
     for (const e of this.roster) if (!e.bot) e.look = room.round.roster.find((q) => q.id === e.id)?.look || e.look;
   }
   info(id) {

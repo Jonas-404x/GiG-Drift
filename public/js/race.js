@@ -11,6 +11,7 @@ import { Hud } from "./hud.js";
 import { chart, Guide } from "./map.js";
 import { Trail } from "./trail.js";
 import { audio } from "./engine-audio.js";
+import { Shop, parked } from "./shop.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
 const LAYOUT = {
@@ -158,11 +159,7 @@ export class Race {
     this.fx.attach(car);
     if (me && !this.gfx.potato) {
       car.addBeams(this.session.track.def.mood === "city" ? 115 : 95);
-      if (this.gfx.q > 0 && hasStrobe(e.look, "bay")) {
-        car.bay = new THREE.PointLight(0xffffff, 0, 3.4, 1.5);
-        car.bay.position.set(0, 0.86, 1.2);
-        car.body.add(car.bay);
-      }
+      if (this.gfx.q > 0 && hasStrobe(e.look, "bay")) this.addBay(car);
     }
     // Namen nur über Menschen, sonst wird es unübersichtlich
     if (!e.bot && (!me || n > 1) && this.opt?.names !== false) car.group.add((car.tag = nameTag(e.name)));
@@ -178,16 +175,66 @@ export class Race {
     c.tag?.material.dispose();
     c.dispose();
   }
+  /* Neues Aussehen für ein fahrendes Auto: Teile, Rohre, Rauch und Klang. Das Auto selbst bleibt dasselbe. */
+  dress(id, look) {
+    const car = this.cars.get(id);
+    if (!car || car.look.car !== look.car) return;
+    const was = car.look;
+    car.entry.look = look;
+    car.setLook(look);
+    this.fx.restyle(car);
+    if (this.session.humans.includes(id) && !this.gfx.potato && this.gfx.q > 0 && hasStrobe(look, "bay") && !car.bay) this.addBay(car);
+    if (["exhaust", "bov", "horn"].some((k) => was[k] !== look[k])) {
+      this.sounds.get(id)?.cs.dispose();
+      this.sounds.delete(id);
+    }
+  }
+  addBay(car) {
+    car.bay = new THREE.PointLight(0xffffff, 0, 3.4, 1.5);
+    car.bay.position.set(0, 0.86, 1.2);
+    car.body.add(car.bay);
+  }
+  /* Werkstatt: wer in Kita Works in der Arbeitszone steht, kann umbauen */
+  enterShop(v) {
+    if (this.shop || !v.ready) return;
+    this.shop = new Shop(this, v);
+    this.onshop?.(this.views.indexOf(v));
+  }
+  leaveShop() {
+    const s = this.shop;
+    this.shop = null;
+    s?.close();
+  }
+  offerShop(v, s) {
+    const g = this.session.track.lot?.city?.garage, on = !!g && !this.shop && !!this.onshop && this.session.now() >= this.session.startsAt && parked(g, s);
+    if (on === !!v.ready) return;
+    v.ready = on;
+    if (!v.offer) {
+      const b = (v.offer = document.createElement("button")), d = this.devices[v.id] || "";
+      b.className = "h-offer";
+      b.type = "button";
+      b.innerHTML = `<kbd>${d.startsWith("pad") ? "Y" : d === "p2" ? "Enter" : "E"}</kbd><span>Fahrzeug anpassen</span>`;
+      b.addEventListener("click", () => this.enterShop(v));
+      v.box.append(b);
+    }
+    v.offer.classList.toggle("on", on);
+  }
   // Online steigen Leute während der Fahrt ein und aus
   crew() {
     const S = this.session;
     for (const id of [...this.cars.keys()]) if (!S.cars.has(id)) this.remove(id);
     this.coming ??= new Set();
     for (const e of S.roster)
-      if (!this.cars.has(e.id) && !this.coming.has(e.id)) {
+      if (this.cars.has(e.id)) {
+        // Jemand kommt umgebaut aus der Werkstatt
+        const car = this.cars.get(e.id);
+        car.entry = e;
+        if (this.worn !== S.dressed && this.shop?.id !== e.id && Object.keys(e.look).some((k) => e.look[k] !== car.look[k])) this.dress(e.id, e.look);
+      } else if (!this.coming.has(e.id)) {
         this.coming.add(e.id);
         this.model(e).then((m) => !this.dead && S.cars.has(e.id) && !this.cars.has(e.id) && this.add(e, m), () => {}).finally(() => this.coming.delete(e.id));
       }
+    this.worn = S.dressed;
   }
   async load() {
     const S = this.session, q = this.gfx.q, n = S.humans.length, r = this.gfx.renderer;
@@ -217,7 +264,7 @@ export class Race {
       const rect = n === 2 && tall ? [0, i * 0.5, 1, 0.5] : rects[i], cam = new ChaseCam(this.camera || 0, this.opt?.cam), box = document.createElement("div");
       cam.walls = (S.track.lot?.islands || []).filter((e) => !e[5] || ["city", "homes", "tower", "shop"].includes(e[5].kind));
       // Häuser der Stadt stehen schräg: Mitte, halbe Maße und Richtung
-      cam.blocks = (S.track.lot?.city?.plots || []).filter((p) => !p.r && p.kind !== "pump");
+      cam.blocks = (S.track.lot?.city?.plots || []).filter((p) => !p.r && p.kind !== "pump").flatMap((p) => p.garage?.walls || [p]); // in die Werkstatt darf auch die Kamera, dort zählen nur die Wände
       box.className = "view";
       box.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
       this.root.append(box);
@@ -354,6 +401,16 @@ export class Race {
       v.back = c.back;
       v.look = { ...NEUTRAL, ...(v === under ? mouse : null), lx: c.lx, ly: c.ly, center: c.center };
       if (S.paused) continue;
+      if (c.act && v.ready) {
+        this.enterShop(v);
+        c.reset = c.sw.right = false;
+      }
+      if (this.shop) {
+        // Solange geschraubt wird, stehen alle Autos dieses PCs mit angezogener Handbremse
+        Object.assign(c, { axis: 0, throttle: 0, tilt: 0, drift: true, reset: false, cam: false, horn: false, sw: {} });
+        v.look = NEUTRAL;
+        v.back = false;
+      }
       if (c.reset && S.now() >= S.startsAt) S.reset(v.id);
       const was = v.told ?? LIGHT.head, w = c.sw;
       if (w.light) v.li ^= LIGHT.head;
@@ -398,6 +455,7 @@ export class Race {
     for (const v of this.views) {
       const e = list.find((l) => l.id === v.id);
       if (!e) continue;
+      this.offerShop(v, e.s);
       v.cam.update(e.s, dt, e.g, (S.startsAt - now) / 1000, v.back, v.look, e.car);
       if (dt && (Math.abs(e.s.slip) > 0.2 && e.s.speed > 6 || e.s.hit > 2 || (e.s.brake > 0.9 && e.s.wheel > 7 && e.s.speed < 4)) && (v.rum = (v.rum || 0) - dt) < 0) (v.rum = 0.1), this.input.rumble(this.devices[v.id] || "none", e.s.hit > 2 ? 0.9 : 0.08, e.s.hit > 2 ? 0.8 : 0.18 + Math.abs(e.s.slip) * 0.25);
       v.hud.update(dt, e.s, list, v.camera, (o) => {
@@ -476,11 +534,23 @@ export class Race {
       this.onhold?.();
     }
     this.step(dt * smooth(0, 1, this.pace));
+    this.shop?.frame(dt);
+    this.adjust(dt);
     this.gfx.render(dt);
+  }
+  /* Das Auge gewöhnt sich an die helle Werkstatt: drinnen etwas weniger Belichtung, sonst überstrahlt der Lack */
+  adjust(dt) {
+    const h = (this.hall ??= this.session.track.lot?.city?.plots.find((p) => p.garage) || false);
+    if (!h) return;
+    const s = this.session.cars.get(this.shop?.id || this.session.humans[0]), dx = s.x - h.x, dz = s.z - h.z;
+    const within = (this.shop || this.views.length === 1) && Math.abs(dx * h.tx + dz * h.tz) < h.w && Math.abs(dz * h.tx - dx * h.tz) < h.d, was = this.dimmed ?? 1;
+    this.dimmed = was + ((within ? 0.6 : 1) - was) * (1 - Math.exp(-dt * 3));
+    this.gfx.renderer.toneMappingExposure = this.world.mood.exposure * this.dimmed;
   }
   dispose() {
     this.dead = true;
     this.ready = false;
+    this.leaveShop();
     this.gfx.views = [];
     for (const id of [...this.cars.keys()]) this.remove(id);
     for (const v of this.views) (v.hud.dispose(), v.box.remove());

@@ -47,7 +47,7 @@ function sunSign(q) {
 }
 
 /* Kamerafahrten: yaw 0 = von vorn, Mitte (x, y, z) am Auto */
-const SHOTS = {
+export const SHOTS = {
   home: { yaw: 0.52, pitch: 0.09, dist: 7.6, x: 0, y: 0.62, z: 0 },
   race: { yaw: 0.62, pitch: 0.12, dist: 8.2, x: 0, y: 0.7, z: 0 },
   pick: { yaw: 0.62, pitch: 0.1, dist: 7.4, x: 0, y: 0.6, z: 0 },
@@ -264,6 +264,12 @@ export class Garage {
     }
     L.position.copy(c).addScaledVector(dir, d);
     L.lookAt(c);
+  }
+  /* Während der Fahrt (Werkstatt) läuft frame() nicht: Autowechsel ohne Abblenden durchwinken und Vorschaubilder weiterzeichnen */
+  behind(dt) {
+    this.t += dt;
+    if (this.swap) this.swap(), (this.swap = null);
+    if (this.todo.length && this.t >= (this.nextSnap || 0)) this.snap(), (this.nextSnap = this.t + 0.075);
   }
   snap() {
     const t = this.todo.shift();

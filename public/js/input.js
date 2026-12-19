@@ -141,7 +141,7 @@ export class Input {
     };
     // Gas und Bremse zugleich: Burnout
     const burn = gas > 0.5 && brake > 0.5;
-    return { axis: ana || n, throttle: burn ? 1 : brake > 0.04 ? -brake : gas, drift: hand, tilt: burn ? -1 : nitro ? 1 : 0, reset: press("r", reset), cam: press("c", cam), back, center: press("v", center), lx, ly, horn,
+    return { axis: ana || n, throttle: burn ? 1 : brake > 0.04 ? -brake : gas, drift: hand, tilt: burn ? -1 : nitro ? 1 : 0, act: press("a", (["solo", "p1"].includes(device) && this.keys.has("KeyE")) || (device === "p2" && (this.keys.has("Enter") || this.keys.has("NumpadEnter"))) || pads.some((p) => p.buttons[3]?.value > 0.5)), reset: press("r", reset), cam: press("c", cam), back, center: press("v", center), lx, ly, horn,
       // Schalter: melden nur den Moment des Drückens
       sw: { light: press("li", light), high: press("hi", has("high")), left: press("bl", has("blinkL")), right: press("br", has("blinkR")), hazard: press("hz", has("hazard")), strobe: press("st", strobe), dark: press("ne", has("neon")) } };
   }
