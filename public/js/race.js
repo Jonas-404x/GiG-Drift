@@ -219,7 +219,7 @@ export class Race {
       const hud = new Hud(box, S, id, { small: n > 1, name: n > 1 ? S.roster.find((e) => e.id === id).name : "", best: i ? 0 : this.best, help: this.help, opt: this.opt });
       hud.onbest = (v) => (audio.playUi("lap"), i === 0 && this.onbest?.(v));
       return {
-        id, cam, hud, box, rect, scene, minScale: q > 0 ? 0.8 : 0.5, camera: cam.camera, li: LIGHT.head,
+        id, cam, hud, box, rect, scene, minScale: q > 0 ? 0.8 : 0.5, camera: cam.camera, li: LIGHT.head | (S.roster.find((e) => e.id === id)?.look?.strobe ? LIGHT.strobe : 0),
         before: () => {
           const s = S.cars.get(id), y = this.ground(s).y;
           this.world.follow(s.x, y, s.z);
@@ -343,7 +343,7 @@ export class Race {
       v.look = { ...NEUTRAL, ...(v === under ? mouse : null), lx: c.lx, ly: c.ly, center: c.center };
       if (S.paused) continue;
       if (c.reset && S.now() >= S.startsAt) S.reset(v.id);
-      const was = v.li, w = c.sw;
+      const was = v.told ?? LIGHT.head, w = c.sw;
       if (w.light) v.li ^= LIGHT.head;
       if (w.high) v.li = (v.li ^ LIGHT.high) | LIGHT.head;
       if (!(v.li & LIGHT.head)) v.li &= ~LIGHT.high;
@@ -355,7 +355,7 @@ export class Race {
       if (w.strobe) v.li ^= LIGHT.strobe;
       if (w.dark) v.li ^= LIGHT.dark;
       v.li = c.horn ? v.li | LIGHT.horn : v.li & ~LIGHT.horn;
-      if (v.li !== was) S.lights?.(v.id, v.li);
+      if (v.li !== was) S.lights?.(v.id, (v.told = v.li));
       if (c.cam) {
         v.cam.mode = (v.cam.mode + 1) % CAM_MODES;
         // Ohne modellierten Innenraum (RX-7, einfache Grafik) gibt es kein Cockpit

@@ -5,6 +5,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildYard } from "./yard.js";
 import { cheapen } from "./cheap.js";
 import { buildTown, cityHeight } from "./city.js";
+import { cityGlow } from "./cityglow.js";
 import { MOODS, lookAt } from "./sky.js";
 export { MOODS, lookAt };
 
@@ -418,7 +419,11 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
     sun.position.set(x, y, z).addScaledVector(sunDir, 120);
   };
 
-  if (track.lot?.city) return finish(...buildTown({ track, root, add, inst, std, R, M, q, anim, H }));
+  if (track.lot?.city) {
+    const town = buildTown({ track, root, add, inst, std, R, M, q, anim, H });
+    if (!potato) cityGlow({ city: track.lot.city, root, inst, anim, M });
+    return finish(...town);
+  }
   if (track.lot) return finish(...buildYard({ track, root, add, inst, std, R, M, q, towers, containers, crane, bridge }));
 
   // Fahrbahn und Rand
@@ -912,7 +917,11 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
         // Hochhäuser sind für die Nacht gemalt, am Tag tragen sie hellen Putz
         if (wall) m.map = on ? wall : (m.userData.day ??= m.userData.wall());
       }
-      for (const [m, c] of G.far) m.color ? m.color.copy(c).multiplyScalar(L.amb) : 0;
+      // Ferne Berge: nachts nicht nur dunkler, sondern auch kühler
+      const dark = L.plain ? 0 : L.night || 0;
+      for (const [m, c] of G.far) if (m.color) (m.color.copy(c).multiplyScalar(L.amb), (m.color.r *= 1 - dark * 0.45), (m.color.g *= 1 - dark * 0.2), (m.color.b *= 1 + dark * 0.35));
+      // In der Stadt machen nachts die Laternen das Licht, nicht der Himmel
+      if (track.lot?.city && !potato) hemi.intensity *= 1 - dark * 0.3;
       for (const [l, i] of G.lamp) l.intensity = i * on;
       if (M.sea) M.sea.value = L.amb;
       return L;

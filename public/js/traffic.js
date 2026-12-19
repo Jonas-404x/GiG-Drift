@@ -2,7 +2,8 @@
    weiter weg als einfache Fassung. Woher die Autos kommen, steht in shared/drift-traffic.js. */
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { loadModel, onCar, onGround, hover, beamTex, shadowTex, BEAM_W, BEAM_L } from "./car.js";
+import { hover } from "./hover.js";
+import { loadModel, onCar, onGround, beamTex, shadowTex, BEAM_W, BEAM_L } from "./car.js";
 const TR = window.GiGDriftTraffic, F = TR.FLAG;
 const MAX = 72;
 /* Aus blender/prepare_traffic.py: Radradius, Achsen [x, y, z] vorn und hinten, Lampe */

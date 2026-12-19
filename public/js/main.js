@@ -12,7 +12,7 @@ import { Music } from "./music.js";
 import { Bench } from "./bench.js";
 import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS, clock } from "./options.js";
 import { MOODS, TIMES } from "./sky.js";
-import { tuning, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
+import { tuning, strobeRow, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
 import { icon } from "./icons.js";
 import { ART } from "./art.js";
 import { NivoAd } from "./nivo.js";
@@ -202,7 +202,7 @@ const keyCard = (map = "solo", title = "Steuerung") => `<div class="keycard"><h2
 function driveSettings(d, maxBots) {
   return `<div class="tracks" role="radiogroup" aria-label="Strecke">${Object.values(P.TRACKS).map((t) => `
       <button class="track ${t.mood}" role="radio" aria-checked="${t.id === d.track}" data-act="track" data-v="${t.id}">
-        <svg viewBox="0 0 150 92" aria-hidden="true"><path d="${trackPath(G.trackOf(t.id), 150, 92)}"/></svg>
+        <svg viewBox="0 0 150 92" aria-hidden="true"${t.lot?.city ? ' class="net"' : ""}><path d="${trackPath(G.trackOf(t.id), 150, 92)}"/></svg>
         <b>${t.name}</b><small>${t.size || (G.trackOf(t.id).length / 1000).toFixed(1).replace(".", ",") + " km"}</small><span lang="ja" aria-hidden="true">${t.kanji}</span></button>`).join("")}</div>
     <div class="rows">${P.TRACKS[d.track].lot?.city ? stepper("Verkehr", "traffic", FLOW[d.traffic ?? 2]) : stepper("Bots", "bots", Math.min(d.bots, maxBots)) + (d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : "")}</div>`;
 }
@@ -249,7 +249,7 @@ const SCREENS = {
       <div class="bigname"><h2>${P.CARS[l.car].sub}</h2><b>${P.CARS[l.car].name}</b><p>${factsOf(l.car)}</p></div>
       <div class="rows"><button class="row" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>
       <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${company(d, bots)}</em></button>
-      <button class="row" data-act="time"><span>Uhrzeit</span><em>${clock(opt.time)}</em></button></div>${n > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</div>
+      <button class="row" data-act="time"><span>Uhrzeit</span><em>${clock(opt.time)}</em></button></div>${strobeRow(l)}${n > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</div>
       <button class="main" data-act="play">Losfahren</button>
 `;
   },
@@ -261,7 +261,7 @@ const SCREENS = {
     return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
       <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}${p.gig ? '<b class="gigmark" title="Mit GiG-Konto">GiG</b>' : ""}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
       ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>${T.lot?.city ? "Verkehr" : "Bots"}</span><em>${T.lot?.city ? FLOW[d.traffic ?? 2] : d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
-      <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button></div>
+      <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>${strobeRow(lookOf(save.car))}</div>
       ${host ? `<button class="main" data-act="begin">Losfahren</button>` : `<p class="keys wait">Der Host startet gleich. Wer später kommt, steigt einfach ein.</p>`}`;
   },
   garage: () => {
@@ -316,7 +316,7 @@ function show(name) {
   garage.shot = ["garage", "home", "pick"].includes(name) ? name : name === "lobby" ? "pick" : "race";
   // Nur beim Öffnen und beim Reiterwechsel, sonst spränge die Kamera nach jeder Auswahl vom Teil weg
   if (name === "garage" && fresh) garage.aim(PART_SHOT[part[tab]] || (tab === "teile" && part.teile) || SHOT[tab] || "");
-  garage.li = name === "garage" && tab === "licht" ? (garage.li & ~LIGHT.strobe) | (lookOf(carNow()).strobe ? LIGHT.strobe : 0) : garage.li & ~LIGHT.strobe;
+  garage.li = (name === "garage" && tab === "licht") || ["pick", "lobby"].includes(name) ? (garage.li & ~LIGHT.strobe) | (lookOf(carNow()).strobe ? LIGHT.strobe : 0) : garage.li & ~LIGHT.strobe;
   tools();
   thumbs();
 }

@@ -1,5 +1,6 @@
 /* Auto-Optik: lädt die aufbereiteten Modelle und baut daraus beliebig viele Autos mit eigener Farbe.
    Aufbereitung: blender/prepare_car.py, Quellen und Lizenzen: public/models/CREDITS.md */
+import { hover } from "./hover.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
@@ -298,14 +299,6 @@ export const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) =>
 }));
 /* Schein auf der Straße: zwei Kegel, die an den Lampen schmal beginnen und nach vorn breiter und schwächer werden */
 export const BEAM_W = 12, BEAM_L = 22;
-/* Flaches Licht auf welligem Boden: die Tiefe wird um einige Dezimeter zur Kamera gerückt, sonst schneidet jede Kuppe eine harte Kante hinein */
-export const hover = (m, metres) => {
-  m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>\n  gl_Position.z += projectionMatrix[3][2] * ${metres.toFixed(2)} / max(-mvPosition.z, 2.0);`);
-  };
-  m.customProgramCacheKey = () => "hover" + metres;
-  return m;
-};
 export const beamTex = () => (beamTex.t ??= canvasTex(192, 352, (g, w, h) => {
   const img = g.createImageData(w, h);
   for (let y = 0; y < h; y++)

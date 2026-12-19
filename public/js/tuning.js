@@ -23,6 +23,8 @@ const multi = (l, label, key, list) => `<h2>${label}</h2><div class="chips many"
 /* Aufklappbarer Abschnitt: immer nur einer offen, die Überschrift nennt die aktuelle Wahl */
 const fold = (id, open, name, value, body) => `<section class="fold${id === open ? " on" : ""}"><button class="fold-h" data-act="part" data-v="${id}" aria-expanded="${id === open}"><span>${name}</span><em>${value}</em>${icon("down")}</button>${id === open ? `<div class="fold-b">${body()}</div>` : ""}</section>`;
 const nameOf = (list, v) => list.find((e) => e[0] === v)?.[1] || "";
+/* Blitzer direkt vor der Runde und in der Lobby an- und ausschalten */
+export const strobeRow = (l) => `<div class="flashrow">${multi(l, "Blitzer", "strobe", T.strobeOf(l.car))}</div>`;
 const chips = (l, label, key, list) => `<h2>${label}</h2><div class="chips" role="radiogroup" aria-label="${label}">${list.map(([v, n]) => `<button role="radio" aria-checked="${l[key] === v}" data-act="look" data-k="${key}" data-v="${v}" data-pre>${n}</button>`).join("")}</div>`;
 /* Schlüssel der Vorschaubilder: alles, was man dem Teil ansieht */
 const wheelKey = (l, id) => `w|${l.car}|${id}|${l.rim}`;

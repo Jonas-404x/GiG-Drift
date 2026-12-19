@@ -24,6 +24,50 @@
      mit Gegenlenken. Im Drift bestimmt das Tempo den Radius (v² / R ≈ a), zu schnell heißt mehr Winkel, weniger Gas. */
   const BOT = { a: 12.4, curve: 0.014, angle: 0.49, over: 0.044, look: 0.56, pre: 0.38, out: 0.0062, gain: 2.9, lead: 0.226, entry: 1.1, brake: 8.8 };
   const DT = 1 / 60;
+  /* Rücksicht: passt die Wunschlinie (Meter neben der Mitte, links positiv) so an, dass der Bot niemandem im Weg ist.
+     Gibt die Linie und das Höchsttempo zurück. Menschen bekommen viel mehr Platz als andere Bots. */
+  function manners(g, id, p, b, dir, goal) {
+    const t = g.track, n = t.count, V = p.speed, s = Math.sin(dir), c = Math.cos(dir), R = Math.max(1.2, t.width / 2 - 1.3),
+      // Echte Querlage in Metern; p.side ist nur ein Vorzeichen
+      across = (o) => (o.x - t.pts[o.ti].x) * Math.cos(t.pts[o.ti].angle) - (o.z - t.pts[o.ti].z) * Math.sin(t.pts[o.ti].angle), mine = across(p);
+    let max = 99, shift = 0, care = false, line = goal;
+    for (const oid in g.players) {
+      const o = g.players[oid];
+      if (o === p) continue;
+      const dx = o.x - p.x, dz = o.z - p.z;
+      if (dx * dx + dz * dz > 8100) continue;
+      const human = !isBot(oid), q = t.pts[o.ti], f = dx * s + dz * c, l = dx * c - dz * s, side = Math.abs(l),
+        // Strecke bis zum anderen, der Straße nach, und sein Tempo in Fahrtrichtung der Straße
+        way = (((o.ti - p.ti) % n) + n + n / 2) % n - n / 2, ahead = way * t.step, vo = o.vx * Math.sin(q.angle) + o.vz * Math.cos(q.angle), vl = o.vx * Math.cos(q.angle) - o.vz * Math.sin(q.angle), close = V - vo;
+      if (ahead > 3 && f > 0) {
+        const slow = vo < 4, room = human ? 3.7 : 2.8;
+        if (ahead > 10 + Math.max(0, close) * (human ? 2.8 : 2)) continue;
+        const at = clamp(across(o) + vl * clamp((ahead - 4) / Math.max(close, 4), 0, 1), -t.width / 2, t.width / 2);
+        if (human && slow) care = true;
+        if (Math.abs(line - at) < room) {
+          // Links oder rechts vorbei: die Seite, die auf die Straße passt und näher liegt; einmal gewählt, bleibt es dabei
+          const L = R - at - room, Q = at - room + R, free = [L > -0.9, Q > -0.9];
+          if (!(b.wayFor > 0)) b.way = free[0] && free[1] ? (mine > at ? 1 : -1) : free[0] || (!free[1] && L > Q) ? 1 : -1;
+          b.wayFor = 0.6;
+          line = clamp(at + b.way * room, -R, R);
+        }
+        // Solange die Spur noch nicht frei ist, rechtzeitig bremsen. Um Stehende wird langsam herumgefahren
+        const tight = human ? 2.7 : 2.1, inWay = Math.abs(mine - at) < tight;
+        if (slow && inWay && ahead < 6.8 && V < 1.5 && (b.boxed = (b.boxed || 0) + DT) > 0.5) (p.reverseFor = 1.7), (b.boxed = 0);
+        if ((inWay || Math.abs(line - at) < tight) && close > 0)
+          max = Math.min(max, Math.max(slow && ahead > (inWay ? 6.2 : 4.4) ? 4.5 : 0, Math.max(0, vo) + Math.sqrt(2 * (human ? 4.5 : 6.5) * Math.max(0, ahead - (human ? 7.5 : 5.2)))));
+      } else if (Math.abs(f) < 4.8 && side < 3.4) shift += (l > 0 ? -1 : 1) * (3.4 - side) * (human ? 1.5 : 0.9);
+      else if (human && f < 0 && f > -26 && vo > V - 1 && side < 4) {
+        // Von hinten kommt ein Mensch: Platz machen und kurz vom Gas
+        shift += (l > 0 ? -1 : 1) * 2.2;
+        if (f > -16 && vo > V + 0.5) max = Math.min(max, Math.max(9, V * 0.94));
+      }
+    }
+    b.wayFor = (b.wayFor || 0) - DT;
+    b.sh = (b.sh || 0) + (clamp(line - goal + shift, -7, 7) - (b.sh || 0)) * DT * 4.5;
+    const free = Math.max(R, Math.abs(goal));
+    return { max, care, side: clamp(goal + b.sh, -free, free) };
+  }
   function botControls(g, id, p) {
     const t = g.track, n = t.count, slot = Number(id.slice(4)) || 1,
       b = (p.bot ??= { on: 0, t: 0, calm: 0, wait: 0, ok: false, was: p.slip }),
@@ -32,9 +76,12 @@
       ix = (d) => (p.ti + Math.round(d / t.step) + n) % n;
     b.was = p.slip;
     b.wait -= DT;
-    // Zielpunkt voraus, jeder Bot leicht versetzt
-    const w = (((slot * 37) % 10) / 10 - 0.45) * 1.6, i0 = ix(6 + V * BOT.look), q = t.pts[i0], L = t.line[i0], m = b.on ? 0.35 : 0.8,
-      tx = q.x + (L.x - q.x) * m + Math.cos(q.angle) * w, tz = q.z + (L.z - q.z) * m - Math.sin(q.angle) * w,
+    b.clock = (b.clock || slot * 7) + DT;
+    // Zielpunkt voraus. Jeder Bot hat seine eigene Linie, die langsam wandert, damit nie alle in einer Reihe fahren
+    const i0 = ix(6 + V * BOT.look), q = t.pts[i0], L = t.line[i0], m = b.on ? 0.35 : 0.8, cq = Math.cos(q.angle), sq = Math.sin(q.angle),
+      w = (((slot * 37) % 10) / 10 - 0.45) * 1.6 + (t.lot?.city ? 0 : Math.sin(b.clock * 0.23 + slot * 2.1) * (b.on ? 0.5 : 1)), lane = (L.x - q.x) * cq - (L.z - q.z) * sq,
+      { max: polite, care, side } = manners(g, id, p, b, dir, lane * m + w),
+      tx = q.x + cq * side, tz = q.z - sq * side,
       to = Math.atan2(tx - p.x, tz - p.z), err = wrap(to - dir),
       bend = (2 * Math.sin(clamp(err, -1.5, 1.5))) / Math.max(5, Math.hypot(tx - p.x, tz - p.z));
     let kc = 0, km = 1e-3, limit = 99;
@@ -47,10 +94,11 @@
       const k = Math.max(Math.abs(t.pts[ix(s)].k), 1e-3);
       limit = Math.min(limit, Math.sqrt((BOT.a * 0.96) / k + 2 * BOT.brake * Math.max(0, s - 4)));
     }
-    limit *= [0.9, 0.95, 1][g.level];
+    limit *= [0.9, 0.95, 1][g.level] * (1 - ((slot * 13) % 7) * 0.008);
+    limit = Math.min(limit, polite);
     if (p.reverseFor > 0) return { axis: clamp(wrap(to - p.heading) * 3, -1, 1), throttle: -1, drift: false, tilt: 0, seq: 0 };
 
-    if (!b.on && b.wait < 0 && Math.abs(kc) > BOT.curve && V > 12.5 && V < Math.sqrt(BOT.a / km) * BOT.entry && Math.abs(p.slip) < 0.6)
+    if (!b.on && b.wait < 0 && !care && Math.abs(kc) > BOT.curve && V > 12.5 && V < Math.sqrt(BOT.a / km) * BOT.entry && Math.abs(p.slip) < 0.6)
       Object.assign(b, { on: Math.sign(kc), t: 0, calm: 0, ok: false });
     if (b.on) {
       b.t += DT;
@@ -61,7 +109,9 @@
         b.wait = b.ok ? 0.25 : 1.2;
       }
     }
-    const out = (axis, throttle, drift) => ({ axis: clamp(axis, -1, 1), throttle, drift: !!drift, tilt: 0, seq: 0 });
+    const late = V - polite;
+    const out = (axis, throttle, drift) => (late > 1 ? ((throttle = Math.min(throttle, late > 3.5 ? -0.8 : 0)), (drift = drift && late < 3.5)) : 0,
+      { axis: clamp(axis, -1, 1), throttle, drift: !!drift, tilt: 0, seq: 0 });
     if (b.on && !b.ok) return out(-b.on, 1, b.t > 0.06);
     if (b.on) {
       const over = V - Math.sqrt(BOT.a / Math.max(b.on * bend, 0.004)), angle = b.on * clamp(BOT.angle + over * BOT.over, 0.3, 0.95);

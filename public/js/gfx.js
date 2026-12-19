@@ -81,12 +81,27 @@ export class Gfx {
       const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.q > 1 ? 4 : 2, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false });
       this.composer = new EffectComposer(this.renderer, t);
       this.composer.addPass(new ViewsPass(this));
-      const out = new OutputPass(), bloom = this.opt.bloom && new SoftBloom(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25);
+      const out = (this.out = new OutputPass()), bloom = this.opt.bloom && new SoftBloom(new THREE.Vector2(4, 4), 0.3, 0.5, 1.25);
       if (bloom) {
         this.composer.addPass(bloom);
         out.uniforms.tBloom = { get value() { return bloom.glow; } };
         out.material.fragmentShader = out.material.fragmentShader.replace("varying vec2 vUv;", "uniform sampler2D tBloom;\n varying vec2 vUv;").replace("texture2D( tDiffuse, vUv );", "texture2D( tDiffuse, vUv ) + vec4( texture2D( tBloom, vUv ).rgb, 0. );");
       }
+      /* Farbstimmung wie auf Film: etwas mehr Kontrast und Farbe, kühle Schatten, warme Lichter, dunklere Ecken.
+         Ein Hauch Rauschen verhindert Streifen im Himmel. */
+      out.uniforms.uEdge = { value: 0 };
+      const fs = out.material.fragmentShader, end = fs.lastIndexOf("}");
+      out.material.fragmentShader = fs.slice(0, end).replace("varying vec2 vUv;", "uniform float uEdge;\n varying vec2 vUv;") + `
+        vec3 g = gl_FragColor.rgb;
+        float y = dot( g, vec3( .2126, .7152, .0722 ) );
+        g = mix( vec3( y ), g, 1.1 );
+        g = mix( g, g * g * ( 3. - 2. * g ), .24 );
+        g += vec3( .022, .004, -.02 ) * ( y - .38 );
+        vec2 e = vUv - .5;
+        g *= 1. - uEdge * smoothstep( .1, .56, dot( e, e ) );
+        g += ( fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - .5 ) / 255.;
+        gl_FragColor.rgb = clamp( g, 0., 1. );
+      }`;
       this.composer.addPass(out);
     }
     this.resize(true);
@@ -147,7 +162,10 @@ export class Gfx {
   render(dt) {
     this.renderer.info.reset();
     if (!this.views.length) return;
-    if (this.composer) this.composer.render(dt);
+    if (this.composer) {
+      this.out.uniforms.uEdge.value = this.views.length > 1 ? 0 : 0.42;
+      this.composer.render(dt);
+    }
     else this.drawViews(null, this.w, this.h);
   }
   /* Automatik: senkt bei niedriger Bildrate die Auflösung. Bringt das nichts (etwa weil der Browser
