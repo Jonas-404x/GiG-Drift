@@ -279,7 +279,8 @@ export class Race {
     return { y: H.road(n.at), slope: H.slope(n.at), angle: n.angle, side: n.side };
   }
   sound(id, s, c, dt, dist) {
-    const S = this.session, me = S.humans.includes(id), thr = Math.max(0, c.throttle);
+    // Rückwärts ist das Bremspedal das Gas: der Motor zieht dann genauso wie vorwärts
+    const S = this.session, me = S.humans.includes(id), along = s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading), back = c.throttle < 0 && along < 0.5 && (s.brake || 0) < 0.1, thr = back ? -c.throttle : Math.max(0, c.throttle);
     // Vor dem Start darf man schon am Gas spielen
     if (S.now() < S.startsAt) {
       const was = this.rev.get(id) || 1000;
@@ -303,9 +304,9 @@ export class Race {
     const car = this.cars.get(id), view = me && S.humans.length < 2 ? this.views[0] : null, li = s.li ?? 1, M = MOTORS[car.entry.look.car] || MOTORS.s15, { idle } = M, red = P.CARS[s.car].redline;
     e.cs.horn(li & LIGHT.horn && (me || dist < 60));
     if (me && car.ticked) e.cs.relay(car.wasLit);
-    const along = s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading), brake = along > -0.5 ? Math.max(s.brake || 0, 0) : 0;
+    const brake = along > -0.5 ? Math.max(s.brake || 0, 0) : 0;
     e.cs.update({
-      brake, lock: brake > 0.8 && s.speed > 9, reverse: along < -0.5, slide: s.speed * Math.abs(Math.sin(s.slip)),
+      brake, lock: brake > 0.8 && s.speed > 9 && Math.abs(s.slip) < 0.5, reverse: along < -0.5, slide: s.speed * Math.abs(Math.sin(s.slip)),
       // Die Physik dreht im Stand etwas höher als ein echter Leerlauf: unten auf die echte Drehzahl ziehen
       rpm: s.rpm < 2000 ? idle + (Math.max(0, s.rpm - 1350) / 650) * (2000 - idle) : s.rpm, idleRpm: idle, maxRpm: red, throttle: thr, speed: s.speed,
       slip: clamp((Math.abs(s.slip) - 0.1) * 1.7 * Math.min(1, s.speed / 9) + (s.speed < 8 && s.wheel > 8 ? 0.8 : 0), 0, 1),

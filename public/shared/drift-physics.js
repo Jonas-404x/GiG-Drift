@@ -357,7 +357,7 @@
   function newCar(o) {
     return Object.assign({
       car: "s15", x: 0, z: 0, heading: 0, vx: 0, vz: 0, yaw: 0, steer: 0, wheel: 0, gear: 1, shiftAt: 0, rpm: 950,
-      ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, spin: 0, off: 0, brake: 0, nitro: 0.35, boosting: 0, hit: 0, ti: 0, topSpeed: 0, loose: 0,
+      ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, spin: 0, off: 0, brake: 0, nitro: 0.35, boosting: 0, hit: 0, ti: 0, topSpeed: 0, loose: 0, link: 0, side: 0,
     }, o);
   }
 
@@ -381,7 +381,7 @@
   }
 
   // Abstimmung des Driftgefühls
-  const TUNE = { caster: 0.55, driftLock: 0.5, pull: 1.6, damp: 4.4, keep: 0.95, power: 1 };
+  const TUNE = { caster: 0.55, driftLock: 0.5, pull: 1.6, damp: 4.4, keep: 0.95, power: 1, link: 4.5, linkFade: 0.6, linkSame: 0.1, linkLate: 0.7 };
 
   function stepCar(p, c, dt, track, now, opt) {
     const C = CARS[p.car] || CARS.s15,
@@ -431,9 +431,14 @@
       if (throttleIn > 0.05 && u < -0.6) brk = throttleIn;
       if (burn) brk = 1; // Vorderräder fest, Hinterräder frei
 
-      /* Schwung: nach einem Drift greift das Heck erst nach und nach wieder.
-         Wer lange genug gegenlenkt, pendelt so in den Drift zur anderen Seite. */
-      p.loose = drift > 0.5 ? 1 : Math.max(0, p.loose - h * 1.3);
+      /* Drifts verbinden: nach einem Drift bleibt das Heck kurz bereit. Wer in dieser Zeit voll einlenkt und am Gas
+         bleibt, kommt ohne Handbremse in den nächsten Drift, zur anderen Seite leichter als zur selben.
+         Wer ruhig lenkt oder vom Gas geht, hat sofort wieder normalen Griff. */
+      if (drift > 0.5) (p.link = 1), (p.side = Math.sign(beta));
+      else p.link = Math.max(0, p.link - h * T.linkFade);
+      const intent = smooth(T.linkLate, 0.98, Math.abs(axis)) * smooth(0.45, 0.8, gas),
+        swing = smooth(0, 0.3, p.link) * intent * (1 - drift) * smooth(7, 11, V) * (axis * p.side > 0 ? 1 : T.linkSame);
+      p.loose = Math.max(drift > 0.5 ? 1 : p.loose - h * (1.3 + 2.2 * (1 - intent) * (1 - drift)), swing, 0);
       const slide = Math.max(1 - smooth(11, 17, V), p.loose);
 
       /* Achslasten mit Gewichtsverlagerung */
@@ -446,7 +451,7 @@
       /* Antrieb: Motor, Getriebe, Hinterrad-Umfangsgeschwindigkeit als eigener Zustand */
       const ratio = C.gears[p.gear - 1] * C.final,
         wrpm = (Math.abs(p.wheel) / C.radius) * ratio * 9.5493;
-      const er = Math.max(C.idle, wrpm, gas > 0.1 && V < 9 ? C.redline * 0.474 * gas : 0);
+      const er = Math.max(C.idle, wrpm, (gas > 0.1 || reversing) && V < 9 ? C.redline * 0.474 * Math.abs(throttleIn) : 0);
       // Handbremse heißt auskuppeln: der Motor dreht frei weiter, statt mit den Rädern stehen zu bleiben
       const free = Math.min(C.redline * 0.97, Math.max(C.idle, (ua * ratio * 9.5493) / C.radius, gas * C.redline * 0.842)),
         turn = (hand ? 15000 : 24000) * h;
@@ -535,6 +540,8 @@
         // Powerslide nur aus dem Gas heraus gibt es in langsamen Kehren; schneller braucht es die Handbremse
         const rmax = (C.muF * grip * G) / V;
         if (!hand && Math.abs(p.yaw) > rmax) M -= C.izz * 9 * (1 - drift) * (p.yaw - Math.sign(p.yaw) * rmax) * (1 - Math.max(0.5 * smooth(0.8, 1, gas) * smooth(0.85, 1, Math.abs(axis)) * slide, 0.9 * p.loose));
+        // Schwung zur anderen Seite: schiebt das Heck an, bis der nächste Drift von selbst läuft
+        if (swing > 0) M -= C.izz * T.link * swing * axis * assist * (1 - smooth(1.2, 2.2, Math.abs(p.yaw)));
         // Pendeln dämpfen
         M -= C.izz * 1.1 * (1 - drift) * smooth(10, 30, V) * (p.yaw - path) * assist;
       }

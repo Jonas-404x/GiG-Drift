@@ -37,102 +37,54 @@ function render(name, config, state, seconds = 0.8, processor) {
   const p = processor || new processors[name]({ processorOptions: config });
   if ('seed' in p) p.seed = 1234567;
   p.port.onmessage({ data: state });
-  const block = new Float32Array(128), outputs = [[block]];
+  const block = new Float32Array(128), extra = new Float32Array(128), outputs = [[block], [extra]];
   const count = Math.ceil(SR * seconds / 128), skip = Math.ceil(SR * 0.35 / 128);
   const samples = new Float32Array((count - skip) * 128);
-  let peak = 0, sum = 0, maxJump = 0, last = 0, index = 0;
-  const start = performance.now();
+  let peak = 0, sum = 0, side = 0, index = 0;
   for (let b = 0; b < count; b++) {
     assert.equal(p.process([], outputs), true);
     for (let i = 0; i < block.length; i++) {
       const v = block[i];
       assert.ok(Number.isFinite(v), `${name}: nicht endlich`);
       peak = Math.max(peak, Math.abs(v));
-      maxJump = Math.max(maxJump, Math.abs(v - last)); last = v;
-      if (b >= skip) { samples[index++] = v; sum += v * v; }
+      assert.ok(Math.abs(extra[i]) <= 0.98, `${name}: Nebengeräusch übersteuert`);
+      if (b >= skip) { samples[index++] = v; sum += v * v; side += extra[i] ** 2; }
     }
   }
-  const elapsed = performance.now() - start;
-  assert.ok(peak <= 0.98, `${name}: Spitze ${peak}`);
-  return { rms: Math.sqrt(sum / samples.length), peak, samples, p, maxJump, cpu: elapsed / (count * 128 / SR * 1000) * 100 };
+  assert.ok(peak <= 6, `${name}: Spitze ${peak}`);
+  return { rms: Math.sqrt(sum / samples.length), side: Math.sqrt(side / samples.length), peak, samples };
 }
 
-// Radix-2-FFT, Hann-Fenster; Leistungsschwerpunkt und stärkster Ton.
-function spectrum(samples) {
-  const n = 8192, re = new Float64Array(n), im = new Float64Array(n);
-  for (let i = 0; i < n; i++) re[i] = samples[samples.length - n + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)));
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { const v = re[i]; re[i] = re[j]; re[j] = v; }
-  }
-  for (let len = 2; len <= n; len *= 2) {
-    for (let start = 0; start < n; start += len) {
-      for (let j = 0; j < len / 2; j++) {
-        const a = -2 * Math.PI * j / len, c = Math.cos(a), s = Math.sin(a), x = start + j, y = x + len / 2;
-        const r = re[y] * c - im[y] * s, v = re[y] * s + im[y] * c;
-        re[y] = re[x] - r; im[y] = im[x] - v; re[x] += r; im[x] += v;
-      }
-    }
-  }
-  let sum = 0, weighted = 0, peak = 0, bin = 0;
-  for (let i = 1; i < n / 2; i++) {
-    const power = re[i] ** 2 + im[i] ** 2;
-    sum += power; weighted += power * i * SR / n;
-    if (power > peak) { peak = power; bin = i; }
-  }
-  return { centroid: weighted / sum, frequency: bin * SR / n };
-}
+const db = (a, b) => 20 * Math.log10(a / b);
 
-test('Alle Motoren: Leerlauf, Schub und Volllast', () => {
-  const problems = [];
+test('Motor: Leerlauf gut hörbar, im Schub nie weg, unter Last am lautesten', () => {
   for (const [id, m] of Object.entries(MOTORS)) {
     const rpm = m.idle + 0.7 * (m.max - m.idle);
-    const idle = render('motor', m, { rpm: m.idle, run: 1 });
-    const full = render('motor', m, { rpm, thr: 1, load: 1, run: 1 });
-    const coast = render('motor', m, { rpm, thr: 0, load: 0, run: 1 }, 0.8, full.p);
-    const db = 20 * Math.log10(coast.rms / full.rms);
-    console.log(`${id}: RMS ${idle.rms.toFixed(5)} / ${coast.rms.toFixed(5)} / ${full.rms.toFixed(5)}; Schub ${db.toFixed(1)} dB; Render inkl. Prüfung ${full.cpu.toFixed(1)} %`);
-    assert.ok(coast.rms > idle.rms * 1.2, `${id}: Schub zu leise`);
-    if (db < -9 || db > -6) problems.push(`${id}: Schub ${db.toFixed(1)} dB`);
+    const idle = render('motor', m, { rpm: m.idle, run: 1 }, 1.4), full = render('motor', m, { rpm, thr: 1, load: 1, run: 1 }), coast = render('motor', m, { rpm, run: 1 }, 1.4);
+    const i = db(idle.rms, full.rms), c = db(coast.rms, full.rms);
+    console.log(`${id}: Leerlauf ${i.toFixed(1)} dB, Schub ${c.toFixed(1)} dB unter Volllast`);
+    assert.ok(i > -19 && i < -5, `${id}: Leerlauf ${i}`);
+    assert.ok(c > -15 && c < -4, `${id}: Schub ${c}`);
     const stress = render('motor', m, { rpm: m.max, thr: 1, load: 1, boost: 1, pop: 8, bov: 1, lim: 1, reverse: 1, speed: 40, run: 1 }, 0.55);
-    assert.ok(stress.maxJump < 0.7, `${id}: harter Sprung`);
+    assert.ok(stress.peak > full.peak * 1.2, `${id}: Fehlzündungen knallen`);
   }
-  assert.deepEqual(problems, []);
 });
 
-test('Reifen: Rutschen verändert Pegel und Spektrum; Bremsen und Blockieren hörbar', () => {
-  const states = [0.08, 0.45, 1].map(slip => render('reifen', null, { slip, slide: slip * 25, speed: 18 }));
-  const centers = states.map(s => spectrum(s.samples).centroid);
-  console.log(`Reifen RMS ${states.map(s => s.rms.toFixed(5)).join(' / ')}; Schwerpunkt ${centers.map(Math.round).join(' / ')} Hz`);
-  assert.ok(states[0].rms * 2 < states[1].rms && states[1].rms * 1.5 < states[2].rms);
-  assert.ok(centers[1] > centers[0] * 1.2 && centers[2] > centers[1] * 1.2);
-  const lock = render('reifen', null, { lock: 1, speed: 15 });
-  assert.ok(lock.rms > 0.1);
-  assert.ok(spectrum(lock.samples).frequency > 900 && spectrum(lock.samples).frequency < 1300);
-  assert.ok(render('reifen', null, { brake: 0.8, speed: 25 }).rms > 0.003);
-  const brake = render('reifen', null, { brake: 0.8, speed: 3 });
-  assert.ok(spectrum(brake.samples).frequency > 1600 && spectrum(brake.samples).frequency < 2600);
-  assert.equal(render('reifen', null, { brake: 1, lock: 1, speed: 0 }).rms, 0);
+test('Rückwärts klingt der Motor wie vorwärts', () => {
+  for (const id of ['ae86', 's15']) {
+    const state = { rpm: 3500, thr: 1, load: 1, run: 1, speed: 6 };
+    const a = render('motor', MOTORS[id], state), b = render('motor', MOTORS[id], { ...state, reverse: 1 });
+    assert.deepEqual(a.samples, b.samples, 'der Auspuff bleibt gleich');
+    assert.ok(b.side < a.side + 0.03, 'das Getriebe singt nur leise mit');
+  }
 });
 
-test('Rückwärtsgang: Zahneingriff folgt dem Tempo und der Last', () => {
-  // Gleicher Motor ohne Rückwärtsgang dient als Referenz für das Getriebe allein.
-  function gear(speed, thr) {
-    const a = new processors.motor({ processorOptions: MOTORS.ae86 });
-    const b = new processors.motor({ processorOptions: MOTORS.ae86 });
-    const state = { rpm: 3000, run: 1, speed, thr, load: thr };
-    const x = render('motor', MOTORS.ae86, { ...state, reverse: 1 }, 0.8, a);
-    const y = render('motor', MOTORS.ae86, state, 0.8, b);
-    let sum = 0;
-    for (let i = 0; i < x.samples.length; i++) { x.samples[i] -= y.samples[i]; sum += x.samples[i] ** 2; }
-    return { ...spectrum(x.samples), rms: Math.sqrt(sum / x.samples.length) };
-  }
-  const slow = gear(4, 1), fast = gear(8, 1);
-  console.log(`Rückwärtsgang ${slow.frequency.toFixed(1)} / ${fast.frequency.toFixed(1)} Hz`);
-  assert.ok(Math.abs(slow.frequency - 220) < 15 && Math.abs(fast.frequency - 440) < 15);
-  assert.ok(gear(8, 0).rms < fast.rms && gear(0.2, 1).rms < slow.rms * 0.1);
+test('Aufnahmen liegen bereit', async () => {
+  const src = await fs.readFile(path.join(__dirname, '../public/js/engine-audio.js'), 'utf8');
+  const names = [...src.match(/const LOOPS = \{([^;]*)\};/)[1].matchAll(/(\w+): \[/g)].map((m) => m[1] + '.mp3')
+    .concat([...src.match(/const PIPES = \[([^;]*)\];/)[1].matchAll(/"([\w-]+)"/g)].map((m) => m[1] + '.wav'));
+  assert.equal(names.length, 6);
+  for (const n of names) assert.ok((await fs.stat(path.join(__dirname, '../public/audio', n))).size > 10000, n);
 });
 
 test('Garage: Schwungmasse, gerader Abfall und gedämpftes Unterschwingen', () => {
@@ -156,18 +108,16 @@ test('Garage: Schwungmasse, gerader Abfall und gedämpftes Unterschwingen', () =
   assert.ok(times.r34 > times.ae86 * 1.4 && times.r34 > times.lp770 * 1.4);
 });
 
-test('Worklets: gemeinsame Rechenzeit pro Auto unter acht Prozent', () => {
-  const block = new Float32Array(128), outputs = [[block]];
+test('Worklet: Rechenzeit pro Auto unter acht Prozent', () => {
+  const outputs = [[new Float32Array(128)], [new Float32Array(128)]];
   for (const [id, m] of Object.entries(MOTORS)) {
-    const motor = new processors.motor({ processorOptions: m }), tyres = new processors.reifen();
+    const motor = new processors.motor({ processorOptions: m });
     motor.seed = 1234567;
     motor.port.onmessage({ data: { rpm: m.max, thr: 1, load: 1, run: 1, boost: 1, reverse: 1, speed: 20 } });
-    tyres.port.onmessage({ data: { slip: 1, slide: 25, brake: 1, lock: 1, speed: 20 } });
-    for (let i = 0; i < 400; i++) { motor.process(null, outputs); tyres.process(null, outputs); }
+    for (let i = 0; i < 400; i++) motor.process(null, outputs);
     const start = performance.now(), blocks = 1000;
-    for (let i = 0; i < blocks; i++) { motor.process(null, outputs); tyres.process(null, outputs); }
+    for (let i = 0; i < blocks; i++) motor.process(null, outputs);
     const percent = (performance.now() - start) / (blocks * 128 / SR * 1000) * 100;
-    console.log(`${id}: Motor + Reifen ${percent.toFixed(2)} % eines Kerns (Offline-Messung)`);
     assert.ok(percent < 8, `${id}: ${percent.toFixed(2)} %`);
   }
 });

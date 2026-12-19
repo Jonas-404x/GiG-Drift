@@ -1,11 +1,10 @@
 /*
- * GIG-DRIFT – Prozeduraler Sound (Web Audio, keine Audiodateien)
- * Motor: eigene Wellenform je Motortyp (Harmonische eines 4-Takt-Arbeitsspiels, betont an der Zündfolge),
- * zwei Schichten (Auspuff + Ansaugung), weiche Sättigung, Formantfilter für den Charakter,
- * Höhenbremse gegen schrilles Klirren. Dazu Turbo, Schubknallen, Begrenzer, Reifen, Wind, Kerbs, Aufprall.
- *
- * Wo der Browser es erlaubt (https oder localhost), kommen Motor und Reifen aus motor-worklet.js.
- * Der einfache Klang hier bleibt als Ersatz, etwa beim Testen über eine lokale IP-Adresse.
+ * GIG-DRIFT – Autoklang (Web Audio)
+ * Motor:  motor-worklet.js rechnet die Druckstöße der Zylinder, eine Faltung mit der Aufnahme eines echten Auspuffs
+ *         macht daraus den Klang, danach Übersteuerung und Klangfarbe je Auto (motors.js).
+ * Reifen: Schleifen aus echten Aufnahmen (public/audio), Lautstärke und Tonhöhe folgen dem Rutschen.
+ * Dazu Wind, Untergrund, Kerbs, Aufprall, Hupe.
+ * Ohne AudioWorklet (etwa beim Testen über eine lokale IP-Adresse) springt ein einfacher Motorklang ein.
  */
 import { MOTORS, Boost } from "./motors.js";
 
@@ -39,6 +38,10 @@ const CHARACTER = {
   v12: { order: 6, half: 0.04, tilt: 0.9, formant: 2400, fq: 1.8, fg: 4, body: 150, open: 4200, intake: 0.3, rasp: 0.02, turbo: 0, pops: 0.3 }
 };
 
+/** Aufnahmen. Schleifen sind vorn und hinten gepolstert, weil MP3 Stille anhängt: gespielt wird [von, bis] in Sekunden */
+const LOOPS = { quietschen: [0.14, 7.74], burnout: [0.14, 2.19], blockiert: [0.14, 2.19] };
+const PIPES = ["auspuff-offen", "auspuff-voll", "auspuff-hart"];
+
 /** Wellenform eines Arbeitsspiels: Harmonische n·f_Zyklus, betont bei Vielfachen der Zündfolge */
 const waveCache = new Map();
 function engineWave(c, ch, layer) {
@@ -59,6 +62,8 @@ function engineWave(c, ch, layer) {
   return w;
 }
 
+/* Kennlinie der Übersteuerung: Eingang -1…1 steht für -DRIVE…DRIVE */
+const DRIVE = 6, CLIP = Float32Array.from({ length: 2048 }, (_, i) => Math.tanh(((i / 2047) * 2 - 1) * DRIVE));
 function satCurve(k = 2.2) {
   const n = 1024, c = new Float32Array(n);
   for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(k * x) / Math.tanh(k); }
@@ -66,7 +71,7 @@ function satCurve(k = 2.2) {
 }
 
 export class AudioSystem {
-  constructor() { this._ctx = null; this.master = null; this.noise = null; this.cars = new Set(); this.mix = { engine: 1, effects: 1, tyres: 1, ui: 1 }; this.ready = false; }
+  constructor() { this._ctx = null; this.master = null; this.noise = null; this.cars = new Set(); this.mix = { engine: 1, effects: 1, tyres: 1, ui: 1 }; this.ready = false; this.loops = {}; this.pipes = null; this.irs = new Map(); }
   /** Lautstärke-Gruppen (aus den Einstellungen); gilt auch für bereits laufende Autos */
   setMix(m) {
     Object.assign(this.mix, m);
@@ -103,9 +108,17 @@ export class AudioSystem {
       const wet = c.createGain(); wet.gain.value = 0.55;
       this.room.connect(wet).connect(shelf);
       this.master.connect(this.room);
-      const done = () => { this.ready = true; };
-      if (c.audioWorklet) c.audioWorklet.addModule(new URL("./motor-worklet.js", import.meta.url)).then(() => { this.worklet = true; done(); }, done);
-      else done();
+      const load = async (file) => {
+        const r = await fetch(new URL("../audio/" + file, import.meta.url));
+        if (!r.ok) throw new Error(file);
+        return c.decodeAudioData(await r.arrayBuffer());
+      };
+      const jobs = [
+        ...Object.keys(LOOPS).map((n) => load(n + ".mp3").then((b) => (this.loops[n] = b))),
+        Promise.all(PIPES.map((n) => load(n + ".wav"))).then((b) => (this.pipes = b)),
+      ];
+      if (c.audioWorklet) jobs.push(c.audioWorklet.addModule(new URL("./motor-worklet.js", import.meta.url)).then(() => { this.worklet = true; }));
+      Promise.allSettled(jobs).then(() => { this.ready = true; });
       // Rauschpuffer (2 s)
       const len = c.sampleRate * 2;
       this.noise = c.createBuffer(1, len, c.sampleRate);
@@ -113,6 +126,28 @@ export class AudioSystem {
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     }
     if (this._ctx.state === 'suspended') this._ctx.resume();
+  }
+
+  /** Auspuff eines Autos: gemischte Aufnahmen, auf gleiche Energie gebracht */
+  exhaust(M) {
+    if (!this.pipes) return null;
+    const key = M.ir.join();
+    if (!this.irs.has(key)) {
+      const out = this._ctx.createBuffer(1, Math.max(...this.pipes.map((b) => b.length)), this._ctx.sampleRate), d = out.getChannelData(0);
+      this.pipes.forEach((b, k) => {
+        const s = b.getChannelData(0);
+        let e = 0;
+        for (const v of s) e += v * v;
+        e = M.ir[k] / Math.sqrt(e);
+        for (let i = 0; i < s.length; i++) d[i] += s[i] * e;
+      });
+      let e = 0;
+      for (const v of d) e += v * v;
+      e = 1 / Math.sqrt(e);
+      for (let i = 0; i < d.length; i++) d[i] *= e;
+      this.irs.set(key, out);
+    }
+    return this.irs.get(key);
   }
 
   setMasterVolume(v) {
@@ -180,10 +215,23 @@ export class CarSound {
     this.M = sys.worklet && MOTORS[this.spec.car];
     if (this.M) {
       this.boost = new Boost();
-      this.motor = keep(new AudioWorkletNode(c, "motor", { numberOfInputs: 0, outputChannelCount: [1], processorOptions: this.M }));
-      this.motor.connect(this.engMix);
-      this.tyres = keep(new AudioWorkletNode(c, "reifen", { numberOfInputs: 0, outputChannelCount: [1] }));
-      this.tyres.connect(this.tyMix);
+      const M = this.M, biq = (type, f, gain = 0, Q = 0.7) => { const b = keep(c.createBiquadFilter()); b.type = type; b.frequency.value = f; b.gain.value = gain; b.Q.value = Q; return b; };
+      this.motor = keep(new AudioWorkletNode(c, "motor", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: M }));
+      const ir = sys.exhaust(M);
+      let x = this.motor;
+      if (ir) {
+        const conv = keep(c.createConvolver());
+        conv.normalize = false;
+        conv.buffer = ir;
+        x.connect(conv, 0);
+        x = conv;
+      }
+      this.drive = keep(c.createGain()); this.drive.gain.value = M.drive / DRIVE;
+      const clip = keep(c.createWaveShaper()); clip.curve = CLIP; clip.oversample = "2x";
+      this.exGain = keep(c.createGain()); this.exGain.gain.value = 0.62 * M.level;
+      x.connect(biq("lowshelf", 140, M.bass)).connect(this.drive).connect(clip).connect(biq("peaking", M.mid[0], M.mid[1], 1.1)).connect(biq("lowpass", M.top, 0)).connect(this.exGain).connect(this.engMix);
+      const side = keep(c.createGain()); side.gain.value = 0.75;
+      this.motor.connect(side, 1).connect(this.engMix);
       this.prevThrottle = 0; this.t = 0;
     } else this.simple(sys, c, keep);
     this.common(sys, c, keep);
@@ -228,7 +276,6 @@ export class CarSound {
 
     this.raspN = null;
     this.prevThrottle = 0; this.prevRpm = 0; this.t = 0; this.limPhase = 0; this.popTimer = 0;
-    this.squealMod = 0;
   }
 
   common(sys, c, keep) {
@@ -243,13 +290,23 @@ export class CarSound {
       return { f, g };
     };
     if (!this.M) {
-      this.squeal = noiseSrc('bandpass', 700, 2.2, this.tyMix);
       this.rasp = noiseSrc('bandpass', this.ch.formant, 1.2, this.engMix);
-      this.brakeNoise = noiseSrc('lowpass', 380, 0.7, this.tyMix);
-      this.revOsc = keep(c.createOscillator()); this.revOsc.type = 'triangle';
-      this.revGain = keep(c.createGain()); this.revGain.gain.value = 0;
-      this.revOsc.connect(this.revGain).connect(this.engMix); this.revOsc.start();
     }
+    // ---- Reifen: zwei versetzte Stimmen quietschen, dazu durchdrehende und blockierte Räder
+    const loop = (name, rate, at = 0) => {
+      const b = sys.loops[name];
+      if (!b) return null;
+      const src = keep(c.createBufferSource()), g = keep(c.createGain()), [from, to] = LOOPS[name];
+      src.buffer = b; src.loop = true; src.loopStart = from; src.loopEnd = to; src.playbackRate.value = rate;
+      g.gain.value = 0;
+      src.connect(g).connect(this.tyMix);
+      src.start(0, from + (to - from) * at);
+      return { rate, p: src.playbackRate, g };
+    };
+    const at = Math.random() * 0.5;
+    this.ty = { a: loop("quietschen", 0.98, at), b: loop("quietschen", 0.8, at + 0.45), burn: loop("burnout", 0.9, at), lock: loop("blockiert", 1, at) };
+    this.grip = { slip: 0, burn: 0, lock: 0 };
+    this.pads = noiseSrc('lowpass', 240, 0.6);
     this.rumble = noiseSrc('lowpass', 260, 0.8);
     this.wind = noiseSrc('lowpass', 600, 0.5);
     this.scrapeN = noiseSrc('bandpass', 2600, 3);
@@ -278,29 +335,41 @@ export class CarSound {
     this.t += dt;
     if (this.M) this.power(st, dt, rpm, thr, load, slip);
     else this.driveSimple(st, dt, rpm, idle, maxRpm, thr, load, speed, slip, surface);
+    this.rubber(st, dt, speed, slip, surface);
     this.around(st, speed, surface);
     this.prevThrottle = thr;
   }
 
-  /** Motor und Reifen aus dem Worklet */
-  power(st, dt, rpm, thr, load, slip) {
+  /** Motor aus dem Worklet */
+  power(st, dt, rpm, thr, load) {
     const M = this.M, r = (rpm - M.idle) / (M.max - M.idle), bov = M.turbo ? this.boost.step(dt, rpm, thr, M) : 0;
     let pop = 0;
-    if (st.shift && r > 0.45) pop = 1 + Math.round(Math.random() * 2);
-    if (this.prevThrottle > 0.6 && thr < 0.2 && r > 0.4) pop += 2;
-    // Schubbetrieb: es knallt in Abständen weiter nach
-    if (thr < 0.08 && r > 0.35 && Math.random() < dt * 0.7 * r) pop++;
+    if (st.shift && r > 0.4) pop = 1 + Math.round(Math.random() * 2);
+    // Gas weg bei hoher Drehzahl: unverbrannter Sprit knallt im Auspuff, danach einzeln weiter
+    if (this.prevThrottle > 0.5 && thr < 0.2 && r > 0.35) pop += 2 + Math.round(r * 3 * Math.random());
+    if (thr < 0.08 && r > 0.3 && Math.random() < dt * 1.7 * r) pop += Math.random() < 0.3 ? 2 : 1;
     // Beim Schalten reißt der Schub kurz ab
     this.gap = st.shift ? 0.09 : Math.max(0, (this.gap || 0) - dt);
     const k = this.gap > 0 ? 0.1 : 1;
     this.motor.port.postMessage({ rpm, thr: thr * k, load: Math.max(load * k, 0), boost: this.boost.v, lim: st.limiter ? 1 : 0, run: st.off ? 0 : 1, inside: st.inside ? 1 : 0, speed: Math.abs(st.speed ?? 0), reverse: st.reverse ? 1 : 0, bov, pop });
-    const speed = Math.abs(st.speed ?? 0), dry = (st.surface ?? 0) !== 2 ? 1 : 0, b = st.burn ?? 0, q = Math.max(0, slip - 0.12) / 0.88;
-    this.tyres.port.postMessage({
-      squeal: dry * Math.min(1, Math.pow(q, 0.75) * 0.95 + b * 0.55), scrub: dry * Math.min(1, slip * 0.9 + b * 0.8),
-      slip: dry * slip, slide: dry * (st.slide ?? 0), speed, brake: st.brake ?? 0, lock: st.lock ? 1 : 0,
-      pitch: 0.7 + slip * 0.7, harsh: Math.min(1, b * 0.9 + slip * 0.65),
-    });
+    this.set(this.drive.gain, (M.drive * (0.85 + 0.3 * load)) / DRIVE, 0.05);
     this.set(this.wall.frequency, st.inside ? 2600 : 20000, 0.08);
+  }
+
+  /** Reifen und Bremsen. Gummi greift schnell und lässt langsamer los, deshalb zwei Zeiten */
+  rubber(st, dt, speed, slip, surface) {
+    const dry = surface === 2 || surface === 3 ? 0 : 1, G = this.grip, T = this.ty,
+      to = { slip: dry * Math.max(0, slip - 0.1) / 0.9, burn: dry * (st.burn ?? 0), lock: dry * (st.lock ? 1 : 0) };
+    for (const k in G) G[k] += (to[k] - G[k]) * (1 - Math.exp(-dt * (to[k] > G[k] ? 14 : 6)));
+    const s = G.slip, fast = Math.min(1, speed / 30), rate = 0.86 + s * 0.2 + fast * 0.08,
+      v = Math.pow(s, 0.8) * (1 - G.burn * 0.7) * (1 - G.lock * 0.5);
+    const put = (l, gain, p) => { if (l) this.set(l.g.gain, gain * 1.7, 0.03), this.set(l.p, l.rate * p, 0.06); };
+    put(T.a, v * 0.95, rate);
+    put(T.b, v * s * 0.6, rate * (0.97 + 0.06 * fast));
+    put(T.burn, G.burn * 0.9, 0.82 + G.burn * 0.22);
+    put(T.lock, G.lock * 0.75, 0.88 + fast * 0.16);
+    // Bremse: nur ein leises, tiefes Schaben der Beläge
+    this.set(this.pads.g.gain, Math.min(1, st.brake ?? 0) * Math.min(1, speed / 10) * 0.07, 0.06);
   }
 
   driveSimple(st, dt, rpm, idle, maxRpm, thr, load, speed, slip, surface) {
@@ -341,16 +410,6 @@ export class CarSound {
       this.popTimer = 0.05 + Math.random() * 0.06;
     }
 
-    // Reifen
-    const onTarmac = surface === 0 || surface === 1 || surface === 4;
-    this.squealMod += dt * 3;
-    const slide = Math.min(1, Math.max(slip, (st.slide ?? 0) / 25)), locked = st.lock ? 1 : 0;
-    this.set(this.squeal.f.frequency, locked ? 1150 : 300 + slide * 700 + Math.sin(this.squealMod) * 35, 0.05);
-    this.set(this.squeal.f.Q, locked ? 6 : 5 - slide * 4, 0.05);
-    this.set(this.squeal.g.gain, onTarmac ? (slide * slide * 0.45 + locked * 0.35) * Math.min(1, speed / 2 + (st.burn ?? 0)) : 0, 0.06);
-    this.set(this.brakeNoise.g.gain, Math.max(0, Math.min(1, st.brake ?? 0)) * Math.min(1, speed / 8) * 0.1, 0.05);
-    this.set(this.revOsc.frequency, Math.max(8, speed * 55), 0.035);
-    this.set(this.revGain.gain, st.reverse && !st.off ? Math.min(1, speed * speed / 4) * (0.018 + thr * 0.05) : 0, 0.05);
     this.prevRpm = rpm;
   }
 
@@ -438,7 +497,6 @@ export class CarSound {
   dispose() {
     this.horn(false);
     this.motor?.port.postMessage({ dead: true });
-    this.tyres?.port.postMessage({ dead: true });
     for (const n of this.nodes) {
       try { if (n.stop) n.stop(); } catch { /* bereits gestoppt */ }
       try { n.disconnect(); } catch { /* ignorieren */ }

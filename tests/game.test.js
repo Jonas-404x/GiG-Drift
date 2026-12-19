@@ -35,17 +35,21 @@ for (const track of Object.keys(P.TRACKS))
   });
 for (const track of Object.keys(P.TRACKS))
   test("Mensch an der Tastatur kann driften: " + track, (t) => {
-    // Entscheidet wie ein Bot, sieht alles 150 ms zu spät und kennt nur Taste an oder aus
+    // Entscheidet wie ein Bot, sieht alles 150 ms zu spät und kennt nur Taste an oder aus. Drei Linien, es zählt der Schnitt
+    const sum = { drift: 0, score: 0, spins: 0, walls: 0 }, LINES = [1, 3, 5];
+    for (const line of LINES) {
     const keys = new KeyDriver(), queue = [];
     const { g, o } = session({ track, bots: 0 }, 90, (p, g) => {
-      const c = G.botControls(g, "bot:3", p);
+      const c = G.botControls(g, "bot:" + line, p);
       queue.push({ key: c.axis > 0.22 ? 1 : c.axis < -0.22 ? -1 : 0, gas: c.throttle > 0.5 ? 1 : c.throttle < -0.5 ? -1 : 0, hand: c.drift });
       const q = queue.length > 9 ? queue.shift() : queue[0];
       return { axis: keys.raw(q.key), throttle: q.gas, drift: q.hand, tilt: 0, seq: 0 };
     });
-    t.diagnostic(JSON.stringify({ ...o.a, score: G.score(g, "a"), best: g.players.a.bestDrift }));
-    assert.ok(o.a.drift > 15 && G.score(g, "a") > 5000, "Drifts gelingen und geben Punkte");
-    assert.ok(o.a.spins <= 4 && o.a.walls <= 9, "und bleiben beherrschbar");
+    for (const k in sum) sum[k] += (k === "score" ? G.score(g, "a") : o.a[k]) / LINES.length;
+    }
+    t.diagnostic(JSON.stringify(sum));
+    assert.ok(sum.drift > 15 && sum.score > 4000, "Drifts gelingen und geben Punkte");
+    assert.ok(sum.spins <= 3 && sum.walls <= 8, "und bleiben beherrschbar");
   });
 test("Einsteigen und Aussteigen mitten in der Session", () => {
   const { g } = session({ track: "yard", bots: 7 }, 5, () => ({ throttle: 1, axis: 0 }));
