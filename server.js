@@ -47,6 +47,8 @@ function createServer() {
   app.use("/vendor/three/addons", express.static(path.join(THREE, "examples/jsm"), { maxAge: "1d" }));
   // Schriften ändern sich nie. Der Rest, auch die Modelle, wird bei jedem Besuch auf Neuigkeiten geprüft (ETag, sonst 304)
   app.use("/fonts", express.static(path.join(PUB, "fonts"), { maxAge: "1d" }));
+  // Modelle tragen ihre Prüfsumme in der Adresse (shared/drift-files.js): die dürfen für immer im Zwischenspeicher bleiben
+  app.use("/models", express.static(path.join(PUB, "models"), { setHeaders: (r) => r.req.query.v && r.setHeader("Cache-Control", "public, max-age=31536000, immutable") }));
   app.use(express.static(PUB));
 
   const rooms = new Map();

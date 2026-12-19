@@ -1,5 +1,6 @@
 /* Weiche Schatten dort, wo Flächen aneinanderstoßen: unter Autos, an Bordsteinen, in Fensternischen und unter Vordächern.
-   Dazu spiegelt feuchter Asphalt bei Nacht Lichter und Häuser.
+   Dazu spiegelt feuchter Asphalt bei Nacht Lichter und Häuser. Was Asphalt ist, sagt eine eigene Maske, nicht die Form der Fläche:
+   Gehwege, Dächer, Erde, Autos und der Werkstattboden bleiben trocken.
    Gerechnet wird allein aus der Tiefe des fertigen Bildes, in halber Auflösung, danach weichgezeichnet ohne Kanten zu verwischen. */
 import * as THREE from "three";
 import { Pass, FullScreenQuad } from "three/addons/postprocessing/Pass.js";
@@ -60,19 +61,37 @@ export class CornerShade extends Pass {
     const h = { type: THREE.HalfFloatType, depthBuffer: false };
     this.c = new THREE.WebGLRenderTarget(4, 4, h);
     this.d = new THREE.WebGLRenderTarget(4, 4, h);
+    // Maske: rgb = Richtung der Fläche, a = wie nass (0 = trocken oder verdeckt)
+    this.m = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.damped = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { tDepth: { value: null }, uSize: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 1000 } },
+      vertexShader: "varying vec3 vN, vW; varying float vZ; void main(){ vec4 w = modelMatrix * vec4( position, 1. ), v = viewMatrix * w; vW = w.xyz; vZ = -v.z; vN = normalMatrix * normal; gl_Position = projectionMatrix * v; }",
+      fragmentShader: `uniform sampler2D tDepth; uniform vec2 uSize; uniform float uNear, uFar; varying vec3 vN, vW; varying float vZ;
+        float h( vec2 p ) { p = fract( p * vec2( .1031, .1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
+        float noise( vec2 p ) { vec2 i = floor( p ), f = p - i; f = f * f * ( 3. - 2. * f ); return mix( mix( h( i ), h( i + vec2( 1., 0. ) ), f.x ), mix( h( i + vec2( 0., 1. ) ), h( i + 1. ), f.x ), f.y ); }
+        void main() {
+          float d = texture2D( tDepth, gl_FragCoord.xy / uSize ).x;
+          float seen = uNear * uFar / ( uFar - d * ( uFar - uNear ) );
+          // Steht etwas davor (Auto, Wand, Bordstein), ist hier kein Asphalt zu sehen
+          if ( vZ > 140. || abs( seen - vZ ) > .1 + vZ * .012 ) discard;
+          // Pfützen in den Senken, dazwischen nur feucht
+          float a = noise( vW.xz * .16 ) * .62 + noise( vW.xz * .57 + 7. ) * .27 + noise( vW.xz * 2.3 ) * .11;
+          gl_FragColor = vec4( normalize( vN ), mix( .22, 1., smoothstep( .44, .66, a ) ) );
+        }`,
+    });
+    this.sheet = new THREE.Scene();
+    this.sheet.matrixWorldAutoUpdate = false;
     this.mirror = mat(`${DEPTH}
-      uniform sampler2D tColor; uniform mat4 uProj; uniform vec3 uUp; uniform vec2 uPix; uniform float uWet;
+      uniform sampler2D tColor, tMask; uniform mat4 uProj; uniform vec3 uUp; uniform vec2 uPix; uniform float uWet;
       void main() {
         gl_FragColor = vec4( 0. );
-        if ( texture2D( tDepth, vUv ).x >= 1. ) return;
-        vec3 p = at( vUv );
+        vec4 k = texture2D( tMask, vUv );
+        if ( k.a <= .01 ) return;
+        vec3 p = at( vUv ), n = normalize( k.rgb );
         float far = -p.z;
-        if ( far > 140. ) return;
-        vec3 x = at( vUv + vec2( uPix.x, 0. ) ) - p, y = at( vUv + vec2( 0., uPix.y ) ) - p, n = normalize( cross( x, y ) );
-        float flatness = smoothstep( .93, .985, dot( n, uUp ) );
-        if ( flatness <= 0. ) return;
         float noise = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( .06711056, .00583715 ) ) ) );
-        vec3 v = normalize( p ), r = normalize( reflect( v, uUp ) + uUp * ( noise - .5 ) * .05 );
+        vec3 v = normalize( p ), r = normalize( reflect( v, n ) + uUp * ( noise - .5 ) * mix( .2, .03, k.a ) );
         float t = .25 + noise * .3, last = 0.;
         for ( int i = 0; i < 22; i ++ ) {
           vec3 q = p + uUp * .04 + r * t;
@@ -87,14 +106,14 @@ export class CornerShade extends Pass {
               if ( at( uv ).z > q.z ) t = m; else last = m;
             }
             vec2 e = smoothstep( vec2( 0. ), vec2( .08 ), uv ) * smoothstep( vec2( 0. ), vec2( .08 ), 1. - uv );
-            float f = .04 + .96 * pow( 1. - max( dot( -v, uUp ), 0. ), 4. );
-            gl_FragColor = vec4( min( texture2D( tColor, uv ).rgb, vec3( 5. ) ) * e.x * e.y * f * flatness * uWet * smoothstep( 140., 70., far ), 1. );
+            float f = .04 + .96 * pow( 1. - max( dot( -v, n ), 0. ), 4. );
+            gl_FragColor = vec4( min( texture2D( tColor, uv ).rgb, vec3( 5. ) ) * e.x * e.y * f * k.a * uWet * smoothstep( 140., 70., far ), 1. );
             return;
           }
           last = t;
           t *= 1.34;
         }
-      }`, { ...base(), tColor: { value: null }, uProj: { value: new THREE.Matrix4() }, uUp: { value: new THREE.Vector3() }, uPix: { value: new THREE.Vector2() }, uWet: { value: 0 } });
+      }`, { ...base(), tColor: { value: null }, tMask: { value: this.m.texture }, uProj: { value: new THREE.Matrix4() }, uUp: { value: new THREE.Vector3() }, uPix: { value: new THREE.Vector2() }, uWet: { value: 0 } });
     // Nasser Boden zieht Spiegelbilder in die Höhe, kaum in die Breite
     this.smear = mat(`uniform sampler2D tIn; uniform vec2 uStep; varying vec2 vUv;
       void main() {
@@ -111,7 +130,32 @@ export class CornerShade extends Pass {
     return this.c.texture;
   }
   setSize(w, h) {
-    for (const t of [this.a, this.b, this.c, this.d]) t.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+    for (const t of [this.a, this.b, this.c, this.d, this.m]) t.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+  }
+  /* Asphalt der Szene noch einmal zeichnen, nur als Maske. Die Formen teilt er sich mit der Karte. */
+  mask(renderer, scene, cam, depth) {
+    const list = scene.userData.wetMeshes || [], S = this.sheet, U = this.damped.uniforms, old = new THREE.Color(), alpha = renderer.getClearAlpha();
+    if (this.list !== list) {
+      this.list = list;
+      S.clear();
+      for (const o of list) {
+        const m = new THREE.Mesh(o.geometry, this.damped);
+        m.matrixAutoUpdate = false;
+        o.updateWorldMatrix(true, false);
+        m.matrixWorld.copy(o.matrixWorld);
+        S.add(m);
+      }
+    }
+    U.tDepth.value = depth;
+    U.uSize.value.set(this.m.width, this.m.height);
+    U.uNear.value = cam.near;
+    U.uFar.value = cam.far;
+    renderer.getClearColor(old);
+    renderer.setRenderTarget(this.m);
+    renderer.setClearColor(0, 0);
+    renderer.clear(true, false, false);
+    renderer.render(S, cam);
+    renderer.setClearColor(old, alpha);
   }
   render(renderer, write, read) {
     const views = this.gfx.views, on = (this.on = views.length === 1 && !!read.depthTexture);
@@ -144,6 +188,7 @@ export class CornerShade extends Pass {
       u.uUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
       u.uPix.value.set(1 / w, 1 / h);
       u.uWet.value = this.damp;
+      this.mask(renderer, views[0].scene, cam, read.depthTexture);
       draw(this.mirror, this.c);
       s.tIn.value = this.c.texture;
       s.uStep.value.set(0, 1.6 / h);
@@ -155,7 +200,7 @@ export class CornerShade extends Pass {
     renderer.autoClear = clear;
   }
   dispose() {
-    for (const t of [this.a, this.b, this.c, this.d, this.shade, this.blur, this.mirror, this.smear]) t.dispose();
+    for (const t of [this.a, this.b, this.c, this.d, this.m, this.damped, this.shade, this.blur, this.mirror, this.smear]) t.dispose();
     this.quad.dispose();
   }
 }

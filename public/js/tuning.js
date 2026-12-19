@@ -28,7 +28,8 @@ export const strobeRow = (l) => `<div class="flashrow">${multi(l, "Blitzer", "st
 const chips = (l, label, key, list) => `<h2>${label}</h2><div class="chips" role="radiogroup" aria-label="${label}">${list.map(([v, n]) => `<button role="radio" aria-checked="${l[key] === v}" data-act="look" data-k="${key}" data-v="${v}" data-pre>${n}</button>`).join("")}</div>`;
 /* Schlüssel der Vorschaubilder: alles, was man dem Teil ansieht */
 const wheelKey = (l, id) => `w|${l.car}|${id}|${l.rim}`;
-const carKey = (l) => "c|" + JSON.stringify(l);
+const UNSEEN = /^(glow|strobe|p[A-Z]|plate)/;
+const carKey = (l) => "c|" + JSON.stringify(Object.entries(l).filter(([k]) => !UNSEEN.test(k)).sort());
 const partKey = (l, id) => `p|${l.car}|${id}|${l.finish}|${l.paint}`;
 const tile = (l, key, v, name, pic, shot) => `<button class="tile" role="radio" aria-checked="${l[key] === v}" data-act="look" data-k="${key}" data-v="${v}" data-pre${shot ? ` data-shot="${shot}"` : ""}><span class="pic"${pic ? ` data-pic="${esc(pic)}"` : ""}></span><b>${name}</b></button>`;
 export const slider = (key, label, min, max, step, v, text) => `<label class="slide"><span>${label}</span><output>${text}</output><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" style="--v:${((v - min) / (max - min)) * 100}%" data-in="${key}"></label>`;
@@ -44,7 +45,7 @@ const rimName = (l, w) => (w === "orig" ? P.CARS[l.car].rims + " (Serie)" : name
 
 /* own = Sturz im Modell: [vorne, hinten] in Grad */
 export function tuning(l, tab, own, open, lock = () => "", looks = () => l) {
-  if (tab === "auto") return `<div class="cars" role="radiogroup" aria-label="Auto">${CAR_IDS.map((id) => `<button role="radio" aria-checked="${l.car === id}" data-act="car" data-v="${id}"><span class="pic" data-pic="${esc(carKey(looks(id)))}"></span><span><b>${P.CARS[id].name}</b><small>${P.CARS[id].sub}</small><small class="nums">${factsOf(id)}</small></span></button>`).join("")}</div>`;
+  if (tab === "auto") return `<div class="cars" role="radiogroup" aria-label="Auto">${CAR_IDS.map((id) => `<button role="radio" aria-checked="${l.car === id}" data-act="car" data-v="${id}"><span class="pic on" style="background-image:url(img/cars/${id}.webp)" data-pic="${esc(carKey(looks(id)))}"></span><span><b>${P.CARS[id].name}</b><small>${P.CARS[id].sub}</small><small class="nums">${factsOf(id)}</small></span></button>`).join("")}</div>`;
   if (tab === "lack") return colors(l, "Farbe", "paint", PAINTS) + `<h2>Lackart</h2><div class="tiles coats" role="radiogroup" aria-label="Lackart">${T.COATS.map(([v, n]) => `<button class="tile" role="radio" aria-checked="${l.coat === v}" data-act="look" data-k="coat" data-v="${v}"${lock(v) ? "" : " data-pre"}><span class="coat ${v || "gloss"}" style="--c:${l.paint}"></span><b>${n}</b>${lock(v) ? `<small>${lock(v)}</small>` : ""}</button>`).join("")}</div>`;
   if (tab === "design") {
     const [a, b] = colorsOf(l), C = { ...l, livA: a, livB: b };

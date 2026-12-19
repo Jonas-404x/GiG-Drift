@@ -67,6 +67,19 @@ function lampMaterial(map) {
   return m;
 }
 
+/* Den Modellen fehlen Innenseiten: durch Fensterrahmen, Fugen und Mulden sah man quer durchs Auto.
+   Rückseiten werden deshalb mitgezeichnet, als dunkles Gummi ohne Glanz. */
+function closed(m) {
+  const before = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.side = THREE.DoubleSide;
+  m.shadowSide = THREE.BackSide;
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r);
+    s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", "if(!gl_FrontFacing) outgoingLight=vec3(.0035,.0035,.004);\n#include <opaque_fragment>");
+  };
+  m.customProgramCacheKey = () => key + "closed";
+  return m;
+}
 /* Aus der Datei werden je Fassung (near, far, wheel) wenige große Teile: gleiche Rolle, gleiche Textur */
 function parts(gltf, plain) {
   const sets = { near: new Map(), far: new Map(), wheel: new Map() };
@@ -74,7 +87,8 @@ function parts(gltf, plain) {
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     const name = o.material.name, role = name.split("_")[0], lod = /^(near|far|wheel)/.exec(o.name || o.parent.name)?.[0] || /^(near|far|wheel)/.exec(o.parent?.name)?.[0];
-    if (!lod) return;
+    // Die mitgelieferten EU-Schilder weichen den japanischen
+    if (!lod || /numberplate/i.test(name)) return;
     const g = new THREE.BufferGeometry();
     for (const k of ["position", "normal", "uv"]) if (o.geometry.attributes[k]) g.setAttribute(k, o.geometry.attributes[k].clone());
     if (!g.attributes.uv) g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
@@ -91,10 +105,10 @@ function parts(gltf, plain) {
       let m;
       if (role === "lamp") m = lampMaterial(map);
       else if (role === "paint") m = plain ? new Solid({ color: 0xffffff }) : new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.12 });
-      else if (role === "glass") m = new Solid({ color: 0x080b0e, ...(plain ? {} : { roughness: 0.06, metalness: 0.2 }) });
-      else m = new Solid({ map, color: src.color, side: role === "rim" ? THREE.DoubleSide : THREE.FrontSide, ...(plain ? {} : { roughness: role === "rim" ? 0.5 : 0.62 }) });
+      else if (role === "glass") m = new Solid({ color: 0x080b0e, ...(plain ? {} : { roughness: 0.14, metalness: 0, envMapIntensity: 0.55 }) });
+      else m = new Solid({ map, color: src.color, ...(plain ? {} : { roughness: role === "rim" ? 0.5 : 0.62 }) });
       if (role === "rim") m.color.multiplyScalar(0.44); // sonst strahlen helle Felgen im Dunkeln
-      mats.set(key, onCar(m));
+      mats.set(key, onCar(role === "rim" || role === "glass" ? Object.assign(m, { side: THREE.DoubleSide }) : closed(m)));
     }
     return mats.get(key);
   };

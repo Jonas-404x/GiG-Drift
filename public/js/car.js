@@ -121,11 +121,28 @@ function common() {
 const blank = () => (blank.t ??= Object.assign(new THREE.DataTexture(new Uint8Array(4), 1, 1), { needsUpdate: true }));
 
 /* ---------- Laden ---------- */
+/* Die Prüfsumme in der Adresse sorgt dafür, dass GLB und JSON immer zusammenpassen. Ohne sie nahm der Browser nach einem
+   Update die alte GLB aus seinem Speicher und die neue JSON vom Server, und das Auto ließ sich nicht mehr zusammenbauen. */
+const FILES = window.GiGDriftFiles || {};
+const address = (url, n = 0) => {
+  const v = FILES[url.replace(/^.*?models\//, "")];
+  // Ab dem zweiten Versuch am Zwischenspeicher vorbei, falls dort etwas Halbes liegt
+  return url + (v ? "?v=" + v : "?") + (n ? "&n=" + n + Date.now().toString(36) : "");
+};
+/* Kommt 20 Sekunden lang nichts an, gilt die Verbindung als tot */
+const alive = (start) => new Promise((ok, no) => {
+  let t;
+  const beat = () => (clearTimeout(t), (t = setTimeout(() => no(Error("Keine Antwort vom Server")), 20000)));
+  beat();
+  start(beat).then(ok, no).finally(() => clearTimeout(t));
+});
+const fetchModel = (url, onprogress) => stubborn((n) => alive((beat) => (loader ??= newLoader()).loadAsync(address(url, n), (e) => (beat(), onprogress?.(e)))));
+const fetchJson = (url) => stubborn((n) => alive(() => fetch(address(url, n)).then((r) => (r.ok ? r.json() : Promise.reject(Error(r.status + " " + url))))));
 /* Wackelige Leitung oder aufwachender Server: erst nach drei Versuchen aufgeben */
 async function stubborn(job) {
   for (let n = 0; ; n++)
     try {
-      return await job();
+      return await job(n);
     } catch (e) {
       if (n > 1) throw e;
       await new Promise((ok) => setTimeout(ok, 700 * (n * 2 + 1)));
@@ -138,21 +155,33 @@ const newLoader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDec
 export function loadCar(id = "s15", low = false, base = "models/", onprogress) {
   const key = id + (low === "far" ? "_far" : low ? "_low" : "");
   if (!cache.has(key)) {
-    loader ??= newLoader();
-    const job = Promise.all([stubborn(() => loader.loadAsync(base + key + ".glb", onprogress)), stubborn(() => fetch(`${base}${id}.json`).then((r) => r.json()))]).then(([g, info]) => prepare(g, info, id, low));
+    const job = Promise.all([fetchModel(base + key + ".glb", onprogress), fetchJson(`${base}${id}.json`)]).then(([g, info]) => prepare(g, info, id, low));
     job.catch(() => cache.delete(key));
     cache.set(key, job);
   }
   return cache.get(key);
 }
 /* Beliebige Modelldatei, mit denselben Versuchen bei wackeliger Leitung */
-export const loadModel = (url) => ((loader ??= newLoader()), stubborn(() => loader.loadAsync(url)));
+export const loadModel = (url) => fetchModel(url);
+/* Das beste Modell, das sich laden lässt: erst die gewünschte Fassung, sonst die nächst einfachere */
+export async function loadBest(id, low, base, onprogress) {
+  let err;
+  for (const l of low ? [true, "far"] : [false, true, "far"])
+    try {
+      return await loadCar(id, l, base, onprogress);
+    } catch (e) {
+      console.warn("Auto", id, l, e);
+      err ??= e;
+    }
+  throw err;
+}
+/* Was von einem Auto schon da ist, das genaueste zuerst; sonst die kleine Fernfassung */
+export const loadHandy = (id) => cache.get(id) || cache.get(id + "_low") || loadCar(id, "far");
 /* Einzelteile fürs Tuning: Räder anderer Autos und Anbauteile */
 const kits = new Map(), done = new Map();
 function piece(key, url, make) {
   if (!kits.has(key)) {
-    loader ??= newLoader();
-    const job = stubborn(() => loader.loadAsync(url)).then((g) => (done.set(key, make(g)), done.get(key)));
+    const job = fetchModel(url).then((g) => (done.set(key, make(g)), done.get(key)));
     job.catch(() => kits.delete(key));
     kits.set(key, job);
   }

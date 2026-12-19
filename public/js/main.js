@@ -906,7 +906,8 @@ if (screen === "online") {
   play();
 } else {
   load.close();
-  // Load other cars on demand rather than burst-fetching every high-detail model in the menu.
+  // Bilder der Autoliste schon im Hauptmenü zeichnen, damit die Garage sie beim Öffnen fertig hat
+  setTimeout(() => !race && !going && screen === "home" && garage.thumbs(picsFor(lookOf(carNow()), "auto", "", lookOf), () => {}), 1800);
 }
 // Restore the shared login after the first visible frame; never block guest play.
 setTimeout(() => account.init().catch((e) => console.warn("GiG-Konto:", e.message)), 1000);

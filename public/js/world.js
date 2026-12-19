@@ -900,6 +900,10 @@ export function buildWorld(scene, track, P, q, hour = -1, potato = false) {
     };
     const glass = [], wet = (L) => (track.lot?.city || city ? 0.75 * (L.night || 0) + (L.lit ? 0.25 : 0) : 0);
     scene.userData.wet = wet(M);
+    // Nass wird nur Asphalt: die Karte kennzeichnet ihn, auf den übrigen Strecken ist es die Fahrbahn
+    scene.userData.wetMeshes = [];
+    root.traverse((o) => o.isMesh && o.userData.wetSurface === true && scene.userData.wetMeshes.push(o));
+    if (!scene.userData.wetMeshes.length && !track.lot?.city && road?.isMesh) scene.userData.wetMeshes.push(road);
     /* Uhrzeit umstellen, auch mitten in der Fahrt. -1 = wie die Strecke gedacht ist */
     const setTime = (hour) => {
       G ??= gather();

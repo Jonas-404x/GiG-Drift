@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { Traffic } from "./traffic.js";
 import { buildWorld, makeRaceEnv, lookAt } from "./world.js";
-import { Car, loadCar, loadKit, EYES, hasStrobe } from "./car.js";
+import { Car, loadCar, loadBest, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
 import { Cones } from "./cones.js";
 import { Effects } from "./fx.js";
@@ -147,7 +147,7 @@ export class Race {
   // Wie in der Garage: ab Mittel sehen alle lokalen Fahrer das volle Modell.
   model(e) {
     const low = this.gfx.q < 1 || !this.session.humans.includes(e.id);
-    return Promise.all([loadCar(e.look.car, low, this.base), loadKit(e.look, low, this.base).catch(() => {})]).then(([m]) => m);
+    return Promise.all([loadBest(e.look.car, low, this.base), loadKit(e.look, low, this.base).catch(() => {})]).then(([m]) => m);
   }
   add(e, model) {
     const n = this.session.humans.length, me = this.session.humans.includes(e.id), car = new Car(model, e.look, me ? this.gfx.q : Math.min(this.gfx.q, 1), this.base, me ? this.env?.vehicle?.texture : null, me, this.gfx.potato);

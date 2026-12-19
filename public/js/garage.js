@@ -2,7 +2,8 @@
 import * as THREE from "three";
 import { canvasTex, makeEnv } from "./world.js";
 import { Backdrop } from "./backdrop.js";
-import { Car, loadCar, loadKit, loadPiece, EYES, hasStrobe, BAY_FLASH } from "./car.js";
+import { Car, loadCar, loadHandy, loadKit, loadPiece, defaultLook, EYES, hasStrobe, BAY_FLASH } from "./car.js";
+import { recall, keep } from "./pics.js";
 
 const { LIGHT } = window.GiGDriftTune;
 
@@ -136,49 +137,60 @@ export class Garage {
     this.bind(gfx.canvas);
   }
   /* Auto laden. Das alte bleibt im gedimmten Licht stehen, bis das neue fertig ist; getauscht wird im Dunkeln. */
-  load() {
-    const look = this.look, id = look.car, low = this.gfx.q < 1;
+  async load() {
+    const id = this.look.car, seq = (this.seq = (this.seq || 0) + 1), low = this.gfx.q < 1, late = () => this.dead || seq !== this.seq;
     this.loading = true;
+    this.swap = null;
     this.onload?.(0);
-    const job = Promise.all([loadCar(id, low, undefined, (e) => {
-      if (this.look.car === id && e.lengthComputable) this.onload?.(Math.min(0.9, e.loaded / e.total));
-    }), loadKit(look, low).catch(() => {})]);
-    return job.then(([m]) => new Promise((ok) => {
-      // Inzwischen ein anderes Auto gewählt oder Garage weg
-      if (this.dead || this.look.car !== id) return ok();
-      if (this.car?.model === m) {
-        this.loading = false;
+    let err;
+    // Lässt sich die volle Fassung nicht laden oder nicht zusammenbauen, kommt die nächst einfachere dran
+    for (const level of low ? [true, "far"] : [false, true, "far"])
+      try {
+        const [m] = await Promise.all([loadCar(id, level, undefined, (e) => !late() && e.lengthComputable && this.onload?.(Math.min(0.9, e.loaded / e.total))), loadKit(this.look, low).catch(() => {})]);
+        if (late()) return;
+        if (this.car?.model === m) {
+          this.loading = false;
+          this.onload?.(1);
+          return void this.car.setLook(this.look);
+        }
+        // Getauscht wird im Dunkeln, siehe frame()
+        if (this.car) await new Promise((ok) => (this.swap = ok));
         this.swap = null;
-        this.onload?.(1);
-        this.car.setLook(this.look);
-        return ok();
+        if (late()) return;
+        return this.place(m);
+      } catch (e) {
+        console.error("Garage:", id, level, e);
+        if (late()) return;
+        err ??= e;
       }
-      this.swap = () => {
-        this.swap = null;
-        this.loading = false;
-        this.car?.dispose();
-        const c = (this.car = new Car(m, this.look, this.gfx.q, undefined, null, true, this.gfx.potato));
-        c.lazy = 2.6; // in Ruhe sieht man die Lampen hochglimmen
-        c.lamps(0, 0, this.lights ? 1 : 0);
-        c.turn(0.38);
-        for (const n in this.opened) c.open(n, this.opened[n]);
-        c.moveFlaps(9);
-        this.scene.add(c.group);
-        this.shadowUntil = this.t + 2;
-        this.h = c.look.lift / 100 + 0.05;
-        this.hv = 0;
-        this.onload?.(1);
-        this.oncar?.();
-        ok();
-      };
-      if (!this.car) this.swap();
-    })).catch((e) => {
-      if (this.look.car === id) {
-        this.loading = false;
-        this.onload?.(1);
-      }
-      throw e;
-    });
+    this.loading = false;
+    this.onload?.(1);
+    throw err;
+  }
+  /* Neues Auto hinstellen. Erst wenn es fertig gebaut ist, geht das alte weg: nie steht die Garage leer. */
+  place(m) {
+    const make = (look) => new Car(m, look, this.gfx.q, undefined, null, true, this.gfx.potato);
+    let c;
+    try {
+      c = make(this.look);
+    } catch (e) {
+      console.error("Tuning lässt sich nicht anbauen:", e);
+      c = make(defaultLook(this.look.car));
+    }
+    this.loading = false;
+    this.car?.dispose();
+    this.car = c;
+    c.lazy = 2.6; // in Ruhe sieht man die Lampen hochglimmen
+    c.lamps(0, 0, this.lights ? 1 : 0);
+    c.turn(0.38);
+    for (const n in this.opened) c.open(n, this.opened[n]);
+    c.moveFlaps(9);
+    this.scene.add(c.group);
+    this.shadowUntil = this.t + 2;
+    this.h = c.look.lift / 100 + 0.05;
+    this.hv = 0;
+    this.onload?.(1);
+    this.oncar?.();
   }
   /* Kamera zu einem Teil fahren, auf dem kürzesten Weg */
   aim(name) {
@@ -198,35 +210,59 @@ export class Garage {
   get free() {
     return this.shot === "garage" || this.shot === "pick";
   }
-  /* Kleine Vorschaubilder der Teile, gezeichnet mit demselben Auto-Lack. want = [[Schlüssel, Art, Name], …] */
+  /* Kleine Vorschaubilder, gezeichnet mit demselben Auto-Lack. want = [[Schlüssel, Art, Name], …].
+     Reihenfolge: aus dem Speicher, vom Gerät, sonst neu gezeichnet. */
   async thumbs(want, done) {
-    const car = this.car;
-    if (!car) return;
     this.todo = [];
     this.want = want;
-    for (const [key, kind, id] of want) {
-      if (this.pics.has(key)) {
-        done(key, this.pics.get(key));
-        continue;
+    const has = await Promise.all(want.map(async ([key]) => {
+      if (!this.pics.has(key)) {
+        const url = await recall(key).catch(() => {});
+        if (url) this.pics.set(key, url);
       }
+      const url = this.pics.get(key);
+      if (url && this.want === want) done(key, url);
+      return !!url;
+    }));
+    const car = this.car, late = () => this.dead || this.want !== want;
+    if (!car || late()) return;
+    // Alle fehlenden Modelle zugleich holen, gezeichnet wird in der Reihenfolge, in der sie ankommen
+    await Promise.all(want.map(async ([key, kind, id], i) => {
+      if (has[i]) return;
       try {
         if (kind === "car") {
-          const m = await loadCar(id.car, "far");
-          await loadKit(id, true).catch(() => {});
-          if (this.dead || this.want !== want) return;
-          this.todo.push({ key, kind, id, P: m, done });
-          continue;
+          const [m] = await Promise.all([loadHandy(id.car), loadKit(id, true).catch(() => {})]);
+          if (!late()) this.todo.push({ key, kind, id, P: m, done });
+          return;
         }
         const P = kind === "wheel" ? (id === "orig" || id === car.model.id ? { parts: car.wheels[0].own } : await loadPiece(kind, id, !!car.model.low)) : await loadPiece("part", car.model.id, false);
-        if (this.dead || this.car !== car || this.want !== want) return;
-        this.todo.push({ key, kind, id, P, car, done });
+        if (!late() && this.car === car) this.todo.push({ key, kind, id, P, car, done });
       } catch { /* ohne Bild bleibt der Name */ }
+    }));
+  }
+  /* Kamera so stellen, dass der ganze Kasten im Bild ist: Ecken messen, Mitte und Abstand danach richten */
+  frameBox(box, dir, margin) {
+    const L = this.lens, c = box.getCenter(new THREE.Vector3()), T = Math.tan(THREE.MathUtils.degToRad(L.fov / 2)) / margin, fwd = dir.clone().negate();
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(right, fwd);
+    const P = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    let d = 4;
+    for (let n = 0; n < 6; n++) {
+      d = Math.max(...P.map((p) => {
+        const v = p.clone().sub(c);
+        return Math.max(Math.abs(v.dot(up)) / T, Math.abs(v.dot(right)) / (T * L.aspect)) - v.dot(fwd);
+      }));
+      // Nahe Ecken wirken größer: den Blickpunkt in die Mitte der abgebildeten Fläche schieben
+      const X = P.map((p) => { const v = p.clone().sub(c), z = d + v.dot(fwd); return [v.dot(right) / z, v.dot(up) / z]; });
+      const mid = (k) => (Math.max(...X.map((e) => e[k])) + Math.min(...X.map((e) => e[k]))) / 2;
+      c.addScaledVector(right, mid(0) * d).addScaledVector(up, mid(1) * d);
     }
+    L.position.copy(c).addScaledVector(dir, d);
+    L.lookAt(c);
   }
   snap() {
     const t = this.todo.shift();
     if (!t || (t.car && t.car !== this.car)) return;
-    const whole = t.kind === "car", W = whole ? 288 : 192, H = whole ? 162 : 132, r = this.gfx.renderer, pr = r.getPixelRatio();
+    const whole = t.kind === "car", W = whole ? 384 : 192, H = whole ? 216 : 132, r = this.gfx.renderer, pr = r.getPixelRatio(), sharp = 2;
     if (!this.studio) {
       const s = (this.studio = new THREE.Scene()), l = new THREE.DirectionalLight(0xfff2e2, 2.6), b = new THREE.DirectionalLight(0xff8a5a, 1.6);
       s.environment = this.env;
@@ -236,27 +272,29 @@ export class Garage {
       s.add(l, b);
       this.lens = new THREE.PerspectiveCamera(26, W / H, 0.05, 60);
     }
-    let g, one;
+    let g, one, box;
     if (whole) {
-      // Ganzes Auto in der Fernfassung, mit allem, was daran eingestellt ist
+      // Ganzes Auto mit allem, was daran eingestellt ist
       one = new Car(t.P, { ...t.id, glow: "" }, 1, undefined, null, false);
       one.contact.visible = one.beam.visible = false;
       one.turn?.(0.32);
       one.lamps(0, 0, 1);
-      one.body.traverse((m) => m.userData.role === "glass" && (m.material = one.mats.dark ??= new THREE.MeshStandardMaterial({ color: 0x0b0e10, roughness: 0.12 })));
+      if (t.P.low === "far") one.body.traverse((m) => m.userData.role === "glass" && (m.material = one.mats.dark ??= new THREE.MeshStandardMaterial({ color: 0x0b0e10, roughness: 0.12 })));
       g = one.group;
       g.updateMatrixWorld(true);
+      box = new THREE.Box3();
+      for (const o of [one.body, ...one.wheels.map((w) => w.hub)]) box.expandByObject(o);
     } else if (t.kind === "wheel") this.car.add((g = new THREE.Group()), t.P.parts);
     else g = this.car.part(t.id, t.P);
     if (!g.children.length) return;
     this.lens.aspect = W / H;
     this.lens.updateProjectionMatrix();
-    const ball = whole ? new THREE.Sphere(new THREE.Vector3(0, 0.56, 0), 1.32) : new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere()), back = /^(wing|diffuser|exhaust)/.test(t.id);
+    const back = /^(wing|diffuser|exhaust)/.test(t.id);
     const dir = (whole ? new THREE.Vector3(1, 0.3, 0.86) : t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1)).normalize();
-    this.lens.position.copy(ball.center).addScaledVector(dir, (ball.radius * (t.kind === "wheel" ? 0.94 : 0.86)) / Math.tan(THREE.MathUtils.degToRad(13)));
-    this.lens.lookAt(ball.center);
+    this.frameBox(box || new THREE.Box3().setFromObject(g), dir, whole ? 1.08 : 0.9);
     this.studio.add(g);
-    const w = W / pr, h = H / pr, tone = r.toneMappingExposure;
+    // Doppelt so groß gezeichnet und beim Kopieren verkleinert: saubere Kanten auch ohne Kantenglättung
+    const G = r.domElement, k = Math.min(sharp, G.width / W, G.height / H), w = (W * k) / pr, h = (H * k) / pr, tone = r.toneMappingExposure;
     r.setRenderTarget(null);
     r.toneMappingExposure = 1;
     r.setScissorTest(true);
@@ -269,15 +307,17 @@ export class Garage {
     r.setViewport(0, 0, this.gfx.w, this.gfx.h);
     r.setScissor(0, 0, this.gfx.w, this.gfx.h);
     r.toneMappingExposure = tone;
-    const c = document.createElement("canvas"), G = r.domElement;
+    const c = document.createElement("canvas"), x = c.getContext("2d");
     c.width = W;
     c.height = H;
-    c.getContext("2d").drawImage(G, 0, G.height - H, W, H, 0, 0, W, H);
+    x.imageSmoothingQuality = "high";
+    x.drawImage(G, 0, G.height - Math.floor(H * k), Math.floor(W * k), Math.floor(H * k), 0, 0, W, H);
     this.studio.remove(g);
     one?.dispose();
     const url = c.toDataURL("image/webp", 0.86);
     if (this.pics.size > 160) this.pics.clear();
     this.pics.set(t.key, url);
+    keep(t.key, url).catch(() => {});
     t.done(t.key, url);
   }
   bind(c) {
@@ -405,7 +445,7 @@ export class Garage {
     }
     // Saallicht: beim Laden gedimmt, zum Tausch kurz aus, dann wieder an
     this.dim += ((this.swap ? 0 : this.loading ? 0.3 : 1) - this.dim) * (1 - Math.exp(-dt * (this.swap ? 16 : 5)));
-    if (this.swap && this.dim < 0.05) this.swap();
+    if (this.swap && this.dim < 0.05) this.swap(), (this.swap = null);
     this.key.intensity = 30 * this.dim;
     this.rimLight.intensity = 18 * (0.25 + 0.75 * this.dim);
     this.sky.intensity = 0.4 * this.dim;
