@@ -75,6 +75,8 @@ let last = performance.now();
 // Beim Verlassen: race.dispose(); input.dispose(); gfx.ro.disconnect(); gfx.renderer.dispose();
 ```
 
+Große Karte: `race.onmap` aufrufen lassen, wenn sie aufgehen soll (Klick auf die Minimap), und für die Taste M auf die Aktion `map` aus `input.js` hören. Dann `new BigMap(race, onclose)` aus `map.js` öffnen; Vorlage ist `openMap` in `main.js`. Das Aussehen der Karte steht in `public/css/style.css` unter `#bigmap` und `.bm-*`. Ohne das läuft alles andere trotzdem, einschließlich Minimap und Pfeil zu Mitfahrern.
+
 Beim Einbau zu prüfen:
 
 - Ton: vorher `audio.init()` nach einem Klick rufen. `motor-worklet.js` liegt neben `engine-audio.js` und braucht https oder localhost.
