@@ -241,7 +241,7 @@
       // Auf offenen Karten bleibt man, wo man ist, gerade zur nächsten Himmelsrichtung; sonst zurück auf die Strecke
       const q = g.track.lot ? { x: p.x, z: p.z, angle: Math.round(p.heading / (Math.PI / 2)) * (Math.PI / 2) } : g.track.pts[p.ti];
       Object.assign(p, {
-        x: q.x, z: q.z, heading: q.angle, vx: 0, vz: 0, yaw: 0, steer: 0, wheel: 0, gear: 1, ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, loose: 0, link: 0,
+        x: q.x, z: q.z, heading: q.angle, vx: 0, vz: 0, yaw: 0, steer: 0, wheel: 0, gear: 1, ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, loose: 0, link: 0, don: 0,
         resetAt: now, resetUntil: now + 1500, stuck: 0, reverseFor: 0, bot: undefined,
       });
       clearChain(p);
@@ -291,7 +291,7 @@
         players[id] = {
           car: p.car, x: r4(p.x), z: r4(p.z), heading: r4(p.heading), vx: r4(p.vx), vz: r4(p.vz), yaw: r4(p.yaw), steer: r4(p.steer), wheel: r2(p.wheel),
           gear: p.gear, rpm: Math.round(p.rpm), ax: r2(p.ax), ay: r2(p.ay), speed: r2(p.speed), slip: r4(p.slip), drifting: r2(p.drifting), spin: r2(p.spin),
-          off: r2(p.off), brake: r2(p.brake), nitro: r4(p.nitro), boosting: r2(p.boosting), shiftAt: p.shiftAt, ti: p.ti, loose: r2(p.loose), link: r2(p.link), side: p.side,
+          off: r2(p.off), brake: r2(p.brake), nitro: r4(p.nitro), boosting: r2(p.boosting), shiftAt: p.shiftAt, ti: p.ti, loose: r2(p.loose), link: r2(p.link), side: p.side, don: r4(p.don),
           li: p.li, slot: p.slot, resetAt: p.resetAt, hitAt: p.hitAt, lastSeq: p.lastSeq,
           score: p.score, chain: Math.round(p.chain), mult: p.mult, bank: p.bank, bankAt: p.bankAt, lostAt: p.lostAt, bestDrift: p.bestDrift,
         };

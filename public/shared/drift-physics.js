@@ -252,7 +252,7 @@
   function newCar(o) {
     return Object.assign({
       car: "s15", x: 0, z: 0, heading: 0, vx: 0, vz: 0, yaw: 0, steer: 0, wheel: 0, gear: 1, shiftAt: 0, rpm: 950,
-      ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, spin: 0, off: 0, brake: 0, nitro: 0.35, boosting: 0, hit: 0, ti: 0, topSpeed: 0, loose: 0, link: 0, side: 0,
+      ax: 0, ay: 0, speed: 0, slip: 0, drifting: 0, spin: 0, off: 0, brake: 0, nitro: 0.35, boosting: 0, hit: 0, ti: 0, topSpeed: 0, loose: 0, link: 0, side: 0, don: 0,
     }, o);
   }
 
@@ -401,8 +401,14 @@
       const Fbx = -Math.sign(wu) * Math.min(brk * C.brake * 0.64, muF * Ff * 0.96) * Math.min(1, Math.abs(wu) / 0.6);
       const left = Math.sqrt(Math.max(0.12, 1 - (Fbx / (muF * Ff)) ** 2));
       const Fy = muF * Ff * tyre(af, 8.5, 1.36) * left;
-      const Fx_ = (Fbx + pullF) * cs - Fy * ss,
+      let Fx_ = (Fbx + pullF) * cs - Fy * ss,
         Fy_ = (Fbx + pullF) * ss + Fy * cs;
+      if (burn) {
+        // Blockierte Räder rutschen: sie bremsen gegen die Bewegung, egal wohin sie zeigen
+        const w = Math.hypot(u, vf), f = (muF * Ff * 0.9 * Math.min(1, w / 0.8)) / Math.max(w, 0.1);
+        Fx_ = -u * f;
+        Fy_ = -vf * f;
+      }
 
       /* Widerstände */
       let X = Rx + Fx_ - C.drag * V * u - C.roll * Math.sign(u) * Math.min(1, Math.abs(u)) - p.off * 190 * u;
@@ -441,17 +447,26 @@
         M -= C.izz * 1.1 * (1 - drift) * smooth(10, 30, V) * (p.yaw - path) * assist;
       }
       if (burn) {
-        // Burnout: das Auto steht auf den Vorderrädern, mit Lenkung schwenkt das Heck um sie herum
-        const still = 1 - smooth(2.5, 7, V);
+        /* Burnout: das Auto steht auf den Vorderrädern, mit Lenkung schwenkt das Heck um sie herum.
+           don ist der gewünschte Schwung. Er baut sich beim Drücken erst auf und beginnt immer bei der Drehung,
+           die das Auto gerade hat: so geht der Donut ohne Ruck aus der Fahrt hervor. */
+        const still = 1 - smooth(2.5, 7, V), to = -axis;
+        p.don += clamp(to - p.don, -2.6 * h, 2.6 * h);
         X -= C.mass * u * 5 * still;
         Y -= C.mass * (v + C.a * p.yaw) * 8 * still;
-        M += C.izz * (-axis * 2.1 - p.yaw) * 6 * still - C.izz * 1.5 * p.yaw * (1 - still);
+        M = M * 0.25 + C.izz * (p.don * (1.1 + 0.95 * still) - p.yaw) * 5;
       } else if (V < 2.5) {
         // Im Stand keine Seitwärts-Rutscherei
         Y -= C.mass * v * 8;
         M -= C.izz * p.yaw * 5 * (1 - V / 2.5);
       }
 
+      if (!burn) {
+        p.don = clamp(p.yaw / 2, -1, 1);
+        // Auch ohne Bremse: langsam und mit Vollgas kreiselt das Auto nicht schneller, als es glaubhaft aussieht
+        const top = 2.1 + 0.16 * V;
+        if (V < 9 && Math.abs(p.yaw) > top) M -= C.izz * 7 * (p.yaw - Math.sign(p.yaw) * top);
+      }
       const ax = X / C.mass, ay = Y / C.mass;
       p.ax += (ax - p.ax) * Math.min(1, h * 9);
       p.ay += (ay - p.ay) * Math.min(1, h * 9);

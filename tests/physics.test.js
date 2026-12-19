@@ -87,6 +87,20 @@ test("Burnout: Gas und Bremse zugleich halten das Auto, das Heck dreht durch", (
   assert(left.yaw > 1 && Math.abs(left.yaw + right.yaw) < 1e-6, "mit Lenkung schwenkt das Heck herum");
   assert(drive({}, 5, (t) => (t < 2 ? { throttle: 1, tilt: -1 } : { throttle: 1 })).speed > 15, "danach fährt es normal los");
 });
+test("Donut: geht ohne Ruck und ohne Gegendrehung aus der Fahrt hervor", () => {
+  for (const car of P.CAR_IDS || Object.keys(P.CARS))
+    for (const axis of [-1, 1]) {
+      let last = null, jerk = 0, wrong = 0;
+      const p = drive({ ...at(50), car }, 5, () => ({ throttle: 1, tilt: -1, axis }), (q) => {
+        if (last !== null) jerk = Math.max(jerk, Math.abs(q.yaw - last) * 60);
+        last = q.yaw;
+        wrong = Math.max(wrong, q.yaw * axis);
+      });
+      assert(p.yaw * -axis > 1.5, car + " dreht: " + p.yaw);
+      assert(wrong < 0.1, car + " dreht erst falsch herum: " + wrong);
+      assert(jerk < 6, car + " ruckt: " + jerk);
+    }
+});
 test("Handbremse würgt den Motor nicht ab", () => {
   let min = 1e9;
   drive({ ...at(80), rpm: 5000 }, 1.6, (t) => ({ throttle: 1, axis: t < 0.8 ? -1 : 0.5, drift: t > 0.4 && t < 1.1 }), (p, t) => t > 0.5 && t < 1.1 && (min = Math.min(min, p.rpm)));
