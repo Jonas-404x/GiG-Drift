@@ -121,7 +121,7 @@ export class Parked {
     const at = cams.map((c) => c.position);
     if (this.at && this.hill === height && at.length === this.at.length && at.every((p, i) => p.distanceToSquared(this.at[i]) < 9)) return;
     this.at = at.map((p) => p.clone());
-    const all = [this.shade, ...Object.values(this.kinds).flatMap((k) => [...k.near, ...k.far])], NEAR = [0, 13, 18][this.q], FAR = this.potato ? 90 : [110, 140, 190][this.q];
+    const all = [this.shade, ...Object.values(this.kinds).flatMap((k) => [...k.near, ...k.far])], NEAR = [0, 13, 18][this.q], FAR = this.potato ? 90 : [90, 110, 130][this.q];
     for (const m of all) m.count = 0;
     // Genau gezeichnet werden nur die allernächsten, der Rest als einfache Fassung
     let fine = this.q > 1 ? 3 : 2;
