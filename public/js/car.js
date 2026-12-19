@@ -62,7 +62,7 @@ function lampMaterial(src, uni, { white, gain = 1, head, beam = 1 }, shift, kind
 /* Autos hinterlassen in der Schablone eine 1. Was nur auf den Boden gehört (Licht, Schatten, Reifenspuren),
    malt überall sonst: so färbt der Schein unter dem Auto nie Schweller, Felgen oder Anbauteile ein. */
 export const onGround = (m) => Object.assign(m, { stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1 });
-const onCar = (m) => Object.assign(m, { stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp });
+export const onCar = (m) => Object.assign(m, { stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp });
 
 /* Licht unter dem Auto: Abstand zum Umriss des Autos gibt den Verlauf, die Runde um das Auto den Ablauf */
 const GLOW_MODE = Object.fromEntries(TUNE.GLOWP.map(([k], i) => [k, i]));
@@ -144,6 +144,8 @@ export function loadCar(id = "s15", low = false, base = "models/", onprogress) {
   }
   return cache.get(key);
 }
+/* Beliebige Modelldatei, mit denselben Versuchen bei wackeliger Leitung */
+export const loadModel = (url) => ((loader ??= newLoader()), stubborn(() => loader.loadAsync(url)));
 /* Einzelteile fürs Tuning: Räder anderer Autos und Anbauteile */
 const kits = new Map(), done = new Map();
 function piece(key, url, make) {
@@ -287,7 +289,7 @@ function prepare(gltf, info, id, low) {
   return out;
 }
 
-const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) => {
+export const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) => {
   g.filter = "blur(13px)";
   g.fillStyle = "rgba(0,0,0,.95)";
   g.beginPath();
@@ -295,8 +297,16 @@ const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) => {
   g.fill();
 }));
 /* Schein auf der Straße: zwei Kegel, die an den Lampen schmal beginnen und nach vorn breiter und schwächer werden */
-const BEAM_W = 12, BEAM_L = 22;
-const beamTex = () => (beamTex.t ??= canvasTex(192, 352, (g, w, h) => {
+export const BEAM_W = 12, BEAM_L = 22;
+/* Flaches Licht auf welligem Boden: die Tiefe wird um einige Dezimeter zur Kamera gerückt, sonst schneidet jede Kuppe eine harte Kante hinein */
+export const hover = (m, metres) => {
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>\n  gl_Position.z += projectionMatrix[3][2] * ${metres.toFixed(2)} / max(-mvPosition.z, 2.0);`);
+  };
+  m.customProgramCacheKey = () => "hover" + metres;
+  return m;
+};
+export const beamTex = () => (beamTex.t ??= canvasTex(192, 352, (g, w, h) => {
   const img = g.createImageData(w, h);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -502,7 +512,7 @@ export class Car {
     const sh = (this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2), onGround(new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }))));
     sh.position.y = 0.03;
     sh.renderOrder = 1;
-    const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(BEAM_W, BEAM_L).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 })));
+    const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(BEAM_W, BEAM_L, 4, 8).rotateX(-Math.PI / 2).rotateY(Math.PI), hover(new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 }), 0.7)));
     beam.position.set(0, 0.09, LAMPS[model.id].eye[2] + BEAM_L / 2);
     beam.renderOrder = 1;
     this.group.add(sh, beam);

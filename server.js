@@ -30,6 +30,7 @@ function cleanSettings(s, prev, humans) {
     track: typeof s.track === "string" && Object.hasOwn(P.TRACKS, s.track) ? s.track : prev.track,
     bots: clamp(num(s.bots, 0, 7, prev.bots), 0, MAX - humans),
     level: num(s.level, 0, 2, prev.level),
+    traffic: num(s.traffic, 0, 3, prev.traffic),
     collisions: typeof s.collisions === "boolean" ? s.collisions : prev.collisions,
   };
 }
@@ -173,7 +174,7 @@ function createServer() {
       let c;
       do c = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join("");
       while (rooms.has(c));
-      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "city", bots: 3, level: 1, collisions: true }, 1), players: new Map(), round: null };
+      const room = { code: c, hostId: socket.id, phase: "lobby", settings: cleanSettings(d.settings, { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, 1), players: new Map(), round: null };
       rooms.set(c, room);
       return enter(room, d, now);
     });

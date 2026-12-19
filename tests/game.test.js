@@ -21,7 +21,8 @@ function session(drift, secs, human) {
   }
   return { g, o };
 }
-for (const track of Object.keys(P.TRACKS))
+// In der Stadt fahren keine Bots, sondern Verkehr (traffic.test.js)
+for (const track of Object.keys(P.TRACKS).filter((t) => !P.TRACKS[t].lot?.city))
   test("Bots driften sauber über die Strecke: " + track, (t) => {
     const secs = 90;
     for (const level of [0, 1, 2]) {
@@ -39,7 +40,7 @@ for (const track of Object.keys(P.TRACKS))
     const sum = { drift: 0, score: 0, spins: 0, walls: 0 }, LINES = [1, 3, 5];
     for (const line of LINES) {
     const keys = new KeyDriver(), queue = [];
-    const { g, o } = session({ track, bots: 0 }, 90, (p, g) => {
+    const { g, o } = session({ track, bots: 0, traffic: 0 }, 90, (p, g) => {
       const c = G.botControls(g, "bot:" + line, p);
       queue.push({ key: c.axis > 0.22 ? 1 : c.axis < -0.22 ? -1 : 0, gas: c.throttle > 0.5 ? 1 : c.throttle < -0.5 ? -1 : 0, hand: c.drift });
       const q = queue.length > 9 ? queue.shift() : queue[0];

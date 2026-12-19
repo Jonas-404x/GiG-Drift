@@ -62,10 +62,10 @@ for (const start of ["O-P+0", "M-L+0"])
   });
 
 test("Verkehr hält hinter einem stehenden Fahrer, fährt dann vorbei und rammt ihn nie", () => {
-  for (const id of ["O-P+0", "M-L+0", "R-H+0"]) {
-    const me = at(id, 95), { c, step } = alone(id, 30, 12), seg = c.seg;
+  for (const [id, from, park, done] of [["O-P+0", 30, 95, 110], ["M-L+0", 30, 95, 110], ["R-H+0", 12, 58, 70]]) {
+    const me = at(id, park), { c, step } = alone(id, from, 10), seg = c.seg;
     let near = 99;
-    for (let i = 0; i < 60 * 25 && c.seg === seg && c.s < 125; i++) {
+    for (let i = 0; i < 60 * 25 && c.seg === seg && c.s < done + 5; i++) {
       step([me]);
       const q = { ...me };
       TR.touch(q, c, false);
@@ -73,7 +73,7 @@ test("Verkehr hält hinter einem stehenden Fahrer, fährt dann vorbei und rammt 
       near = Math.min(near, Math.hypot(c.x - me.x, c.z - me.z));
     }
     assert(near > 1.7, id + " Abstand " + near);
-    assert(c.seg !== seg || c.s > 110, id + " kommt nicht vorbei: " + c.s.toFixed(1));
+    assert(c.seg !== seg || c.s > done, id + " kommt nicht vorbei: " + c.s.toFixed(1));
   }
 });
 

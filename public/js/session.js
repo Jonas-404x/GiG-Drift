@@ -4,9 +4,10 @@
 
    Schnittstelle: track, meta, roster[{id,name,look,bot}], humans[id], startsAt, now(), phase, info(id),
    cars Map id -> Zustand, update(dt, controls{id:…}), reset(id), lights(id, bits).
+   traffic = Verkehrsautos [{id,x,z,heading,v,flags}], leer außerhalb der Stadt.
    roster und cars können sich während der Fahrt ändern (online steigen Leute ein und aus). */
 import { BOT_LOOKS } from "./car.js";
-const G = window.GiGDriftGame, P = window.GiGDriftPhysics;
+const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TR = window.GiGDriftTraffic;
 const STEP = 1000 / 60;
 const IDLE = { axis: 0, throttle: 0, drift: false, tilt: 0, seq: 0 };
 
@@ -33,6 +34,7 @@ export class LocalSession {
     this.paused = false;
     this.acc = 0;
     this.cars = new Map();
+    this.traffic = [];
     this.prev = new Map();
     for (const [id, p] of Object.entries(this.state.players)) this.cars.set(id, { ...p, hit: 0 });
   }
@@ -75,6 +77,9 @@ export class LocalSession {
         v.heading = q.heading + P.wrap(p.heading - q.heading) * a;
       }
     }
+    // Verkehr: bis zum nächsten Takt weiterrollen
+    const T = this.state.traffic, sub = this.acc / 1000;
+    if (T) this.traffic = T.cars.map((c) => ({ id: c.id, v: c.v, flags: c.flags, heading: c.heading, x: c.x + (c.loose ? c.vx : Math.sin(c.path) * c.v) * sub, z: c.z + (c.loose ? c.vz : Math.cos(c.path) * c.v) * sub }));
   }
   dispose() {}
 }
@@ -91,6 +96,7 @@ export class OnlineSession {
     this.humans = [net.id];
     this.phase = room.phase;
     this.cars = new Map();
+    this.traffic = [];
     this.roster = [];
     this.snap = null;
     this.n = 0; // Takt des eigenen Autos seit dem Start
@@ -123,6 +129,7 @@ export class OnlineSession {
     this.snap = s;
     this.phase = s.phase;
     this.crew(s.data.players);
+    if (s.data.traffic) this.drive(s.data.traffic);
     for (const [id, p] of Object.entries(s.data.players)) {
       const v = this.cars.get(id);
       if (!v) continue;
@@ -132,6 +139,36 @@ export class OnlineSession {
       if (own) this.reconcile(p, s.serverNow);
       else this.shift(id, v, this.ahead(p));
     }
+  }
+  /* Verkehr vom Server: auf die eigene Zeit weiterrollen, Unterschied zum gezeigten Bild weich abbauen */
+  drive(list) {
+    const was = new Map(this.traffic.map((c) => [c.id, c])), age = Math.max(0, Math.min(0.4, (this.now() + this.lead() - this.snap.serverNow) / 1000));
+    this.traffic = list.map((a) => {
+      const c = TR.roll(TR.unpack(a), age), o = was.get(c.id);
+      c.dx = o ? o.x - c.x : 0;
+      c.dz = o ? o.z - c.z : 0;
+      c.dh = o ? P.wrap(o.heading - c.heading) : 0;
+      if (Math.hypot(c.dx, c.dz) > 6) c.dx = c.dz = c.dh = 0;
+      c.x += c.dx;
+      c.z += c.dz;
+      c.heading += c.dh;
+      return c;
+    });
+  }
+  roll(dt) {
+    const k = Math.exp(-dt * 7);
+    for (const c of this.traffic) {
+      TR.roll(c, dt);
+      c.x += c.dx *= k;
+      c.z += c.dz *= k;
+      c.heading += c.dh *= k;
+    }
+  }
+  /* Das eigene Auto prallt sofort ab, nicht erst nach der Antwort des Servers */
+  bump(p) {
+    let hit = 0;
+    for (const c of this.traffic) hit = Math.max(hit, TR.touch(p, c, false));
+    return hit;
   }
   // Wer neu dabei ist, bekommt ein Auto, sobald Name und Aussehen bekannt sind; wer geht, verschwindet
   crew(players) {
@@ -169,7 +206,10 @@ export class OnlineSession {
     this.me = { ...P.newCar({}), ...p, hit: 0 };
     while (this.hist.length && this.hist[0].n <= N) this.hist.shift();
     if (!this.hist.length) this.n = Math.max(this.n, N);
-    for (const h of this.hist) P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + h.n * STEP);
+    for (const h of this.hist) {
+      P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + h.n * STEP);
+      this.bump(this.me);
+    }
     this.shift(this.net.id, { x: v.x - (this.sx || 0), z: v.z - (this.sz || 0), heading: v.heading - (this.sh || 0) }, this.me);
   }
   reset() {
@@ -182,6 +222,7 @@ export class OnlineSession {
     if (!this.snap || !this.cars.has(this.net.id)) return;
     const id = this.net.id, p = this.snap.data.players[id], now = this.now(), c = { ...IDLE, ...controls[id] };
     for (const v of this.cars.values()) v.hit = 0;
+    this.roll(dt);
     const own = this.predicts(p) && now >= this.startsAt;
     if (own) {
       const at = now + this.lead() - this.startsAt, target = Math.floor(at / STEP);
@@ -193,7 +234,7 @@ export class OnlineSession {
         const h = { n: this.n, c: { ...c, seq: this.n } };
         this.hist.push(h);
         P.stepCar(this.me, h.c, STEP / 1000, this.track, this.startsAt + this.n * STEP);
-        hit = Math.max(hit, this.me.hit);
+        hit = Math.max(hit, this.me.hit, this.bump(this.me));
       }
       if (this.hist.length > 90) this.hist.splice(0, this.hist.length - 90);
       const key = `${c.drift}${c.tilt}${Math.sign(c.throttle)}${Math.round(c.axis * 4)}`, t = performance.now();

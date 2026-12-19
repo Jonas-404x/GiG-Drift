@@ -20,7 +20,9 @@ import { DriftAccount, PERKS } from "./account.js";
 
 const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TUNE = window.GiGDriftTune, { LIGHT } = TUNE, $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const LEVELS = ["Ruhig", "Zügig", "Wild"];
+const LEVELS = ["Ruhig", "Zügig", "Wild"], FLOW = ["Aus", "Wenig", "Normal", "Viel"];
+/* In der Stadt fahren keine Bots, sondern normaler Verkehr */
+const company = (d, bots) => (P.TRACKS[d.track].lot?.city ? "Verkehr " + FLOW[d.traffic ?? 2].toLowerCase() : bots ? bots + (bots > 1 ? " Bots" : " Bot") : "Ohne Bots");
 const DEVICES = { solo: "Tastatur", p1: "Tastatur links", p2: "Tastatur rechts", pad0: "Gamepad 1", pad1: "Gamepad 2", pad2: "Gamepad 3", pad3: "Gamepad 4" };
 
 /* ---------- Ladebild ---------- */
@@ -54,7 +56,7 @@ load.set(0.2, "Garage wird geöffnet");
 
 /* ---------- gespeicherte Auswahl ---------- */
 const KEY = "gig-drift-2";
-const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, collisions: true }, best: {}, players: 2, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
+const save = { name: "", car: "s15", looks: {}, drift: { track: "city", bots: 3, level: 1, traffic: 2, collisions: true }, best: {}, players: 2, devices: ["p1", "p2", "pad0", "pad1"], guests: ["sx180", "rx7", "r34"], opt: {}, binds: {} };
 try {
   const s = JSON.parse(localStorage.getItem(KEY) || "{}");
   for (const k of Object.keys(save)) if (s[k] && typeof s[k] === typeof save[k]) save[k] = Array.isArray(save[k]) || typeof save[k] !== "object" ? s[k] : { ...save[k], ...s[k] };
@@ -202,7 +204,7 @@ function driveSettings(d, maxBots) {
       <button class="track ${t.mood}" role="radio" aria-checked="${t.id === d.track}" data-act="track" data-v="${t.id}">
         <svg viewBox="0 0 150 92" aria-hidden="true"><path d="${trackPath(G.trackOf(t.id), 150, 92)}"/></svg>
         <b>${t.name}</b><small>${t.size || (G.trackOf(t.id).length / 1000).toFixed(1).replace(".", ",") + " km"}</small><span lang="ja" aria-hidden="true">${t.kanji}</span></button>`).join("")}</div>
-    <div class="rows">${stepper("Bots", "bots", Math.min(d.bots, maxBots))}${d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : ""}</div>`;
+    <div class="rows">${P.TRACKS[d.track].lot?.city ? stepper("Verkehr", "traffic", FLOW[d.traffic ?? 2]) : stepper("Bots", "bots", Math.min(d.bots, maxBots)) + (d.bots && maxBots ? stepper("Bots fahren", "level", LEVELS[d.level]) : "")}</div>`;
 }
 /* Eine Zeile der Einstellungen; was erst ab der nächsten Runde gilt, fehlt während der Fahrt */
 function optRow([k, label, type, ...a]) {
@@ -246,7 +248,7 @@ const SCREENS = {
     return head("Dein Auto", "出走") + `<div class="scroll">${n > 1 ? tabs(Array.from({ length: n }, (_, i) => [String(i), "Spieler " + (i + 1)]), String(who), "who") : ""}
       <div class="bigname"><h2>${P.CARS[l.car].sub}</h2><b>${P.CARS[l.car].name}</b><p>${factsOf(l.car)}</p></div>
       <div class="rows"><button class="row" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button>
-      <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${bots ? bots + (bots > 1 ? " Bots" : " Bot") : "Ohne Bots"}</em></button>
+      <button class="row" data-act="go" data-v="${mode}"><span>${P.TRACKS[d.track].name}</span><em>${company(d, bots)}</em></button>
       <button class="row" data-act="time"><span>Uhrzeit</span><em>${clock(opt.time)}</em></button></div>${n > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</div>
       <button class="main" data-act="play">Losfahren</button>
 `;
@@ -258,7 +260,7 @@ const SCREENS = {
     const r = net.room, host = r.hostId === net.id, d = r.settings, T = P.TRACKS[d.track];
     return head("Lobby", "集会") + `<div class="scroll"><button class="row codebox" data-act="copy"><b>${r.code}</b><em>Link kopieren</em>${ICON.copy}</button>
       <ul class="crew">${r.players.map((p) => `<li><i style="background:${p.look.paint}"></i><span>${esc(p.name)}${p.gig ? '<b class="gigmark" title="Mit GiG-Konto">GiG</b>' : ""}</span><em>${P.CARS[p.look.car].name}${p.id === r.hostId ? " · Host" : ""}</em></li>`).join("")}</ul>
-      ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>Bots</span><em>${d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
+      ${host ? driveSettings(d, 8 - r.players.length) : `<div class="rows"><div class="row"><span>Strecke</span><em>${T.name}</em></div><div class="row"><span>${T.lot?.city ? "Verkehr" : "Bots"}</span><em>${T.lot?.city ? FLOW[d.traffic ?? 2] : d.bots ? d.bots + " · " + LEVELS[d.level] : "Keine"}</em></div></div>`}
       <button class="row solo" data-act="go" data-v="garage"><span>In der Garage anpassen</span>${ICON.next}</button></div>
       ${host ? `<button class="main" data-act="begin">Losfahren</button>` : `<p class="keys wait">Der Host startet gleich. Wer später kommt, steigt einfach ein.</p>`}`;
   },
@@ -582,6 +584,7 @@ const ACT = {
     const k = b.dataset.k, d = +b.dataset.d, c = cfg();
     const bots = online() ? 8 - net.room.players.length : mode === "local" ? 8 - save.players : 7;
     if (k === "bots") change({ bots: P.clamp(Math.min(c.bots, bots) + d, 0, bots) });
+    else if (k === "traffic") change({ traffic: P.clamp((c.traffic ?? 2) + d, 0, 3) });
     else if (k === "level") change({ level: P.clamp(c.level + d, 0, 2) });
     else {
       save.players = P.clamp(save.players + d, 2, 4);
@@ -871,7 +874,7 @@ if (screen === "online") {
 } else if (q.has("start")) {
   // Start ohne Menü: ?start=solo&track=touge&bots=5&level=1
   const n = (k, a, b, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? P.clamp(Math.round(+q.get(k)), a, b) : d);
-  Object.assign(save.drift, { track: P.TRACKS[q.get("track")] ? q.get("track") : save.drift.track, bots: n("bots", 0, 7, save.drift.bots), level: n("level", 0, 2, save.drift.level) });
+  Object.assign(save.drift, { track: P.TRACKS[q.get("track")] ? q.get("track") : save.drift.track, bots: n("bots", 0, 7, save.drift.bots), level: n("level", 0, 2, save.drift.level), traffic: n("traffic", 0, 3, save.drift.traffic ?? 2) });
   mode = q.get("start") === "local" ? "local" : "solo";
   play();
 } else {

@@ -1,6 +1,7 @@
 /* Die Fahrt: verbindet Sitzung, Welt, Autos, Effekte, Kameras, Anzeige und Ton.
    Unabhängig vom Menü, damit GiG Games es später direkt starten kann. */
 import * as THREE from "three";
+import { Traffic } from "./traffic.js";
 import { buildWorld, makeRaceEnv, lookAt } from "./world.js";
 import { Car, loadCar, loadKit, EYES, hasStrobe } from "./car.js";
 import { MOTORS } from "./motors.js";
@@ -65,9 +66,14 @@ class ChaseCam {
   /* Wie viel vom Weg zur Kamera frei ist, 0…1. Tastet sich in Schritten vor, die so groß sind wie der Abstand zur nächsten Wand. */
   room(s, dx, dz, dist) {
     const near = this.walls.filter((e) => Math.abs(s.x - e[0]) < e[2] + dist + 1 && Math.abs(s.z - e[1]) < e[3] + dist + 1);
-    if (!near.length) return 1;
+    const reach = dist + 1, turned = (this.blocks || []).filter((b) => Math.abs(s.x - b.x) + Math.abs(s.z - b.z) < (b.w + b.d + reach) * 1.45);
+    if (!near.length && !turned.length) return 1;
+    const block = (b, x, z) => {
+      const u = Math.abs((x - b.x) * b.tx + (z - b.z) * b.tz) - b.w, v = Math.abs((z - b.z) * b.tx - (x - b.x) * b.tz) - b.d;
+      return Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(0, Math.max(u, v));
+    };
     for (let t = 0, i = 0; i < 24; i++) {
-      const d = Math.min(...near.map((e) => P.boxDist(e, s.x + dx * t, s.z + dz * t))) - 0.35;
+      const x = s.x + dx * t, z = s.z + dz * t, d = Math.min(...near.map((e) => P.boxDist(e, x, z)), ...turned.map((b) => block(b, x, z))) - 0.35;
       if (d < 0.04) return Math.max(0.06, t / dist);
       t += d;
       if (t >= dist) break;
@@ -198,12 +204,15 @@ export class Race {
     await pause();
     if (this.dead) return;
     this.fx = new Effects(scene, this.world.mood, q, this.opt?.smoke ?? 1);
+    if (S.track.lot?.city) await (this.traffic = new Traffic(scene, q, this.potato)).load(this.base);
     if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
     for (const e of S.roster) this.add(e, await this.model(e));
     const rects = LAYOUT[n] || LAYOUT[4], tall = innerHeight > innerWidth;
     this.views = S.humans.map((id, i) => {
       const rect = n === 2 && tall ? [0, i * 0.5, 1, 0.5] : rects[i], cam = new ChaseCam(this.camera || 0, this.opt?.cam), box = document.createElement("div");
       cam.walls = (S.track.lot?.islands || []).filter((e) => !e[5] || ["city", "homes", "tower", "shop"].includes(e[5].kind));
+      // Häuser der Stadt stehen schräg: Mitte, halbe Maße und Richtung
+      cam.blocks = (S.track.lot?.city?.plots || []).filter((p) => !p.r && p.kind !== "pump");
       box.className = "view";
       box.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
       this.root.append(box);
@@ -263,6 +272,20 @@ export class Race {
     this.world.setTime(hour);
     this.light();
     this.fx.light(this.world.mood);
+  }
+  /* Was man vom Verkehr hört: das nächste Auto rauscht vorbei, die nächste Hupe hupt */
+  street(dt) {
+    const S = this.session, e = S.cars.get(S.humans[0]);
+    if (!e || !audio.ctx || !audio.ready) return;
+    const cam = this.views[0].camera, sideX = cam.matrixWorld.elements[0], sideZ = cam.matrixWorld.elements[2];
+    let pass = 0, pan = 0, horn = null, best = 46;
+    for (const c of S.traffic) {
+      const dx = c.x - e.x, dz = c.z - e.z, d = Math.hypot(dx, dz);
+      const v = (Math.min(1, c.v / 14) * clamp(1 - d / 34, 0, 1) ** 2) || 0;
+      if (v > pass) (pass = v), (pan = (dx * sideX + dz * sideZ) / (d + 4));
+      if (c.flags & 16 && d < best) (best = d), (horn = { v: clamp(1 - d / 60, 0, 1) ** 1.6, pan: (dx * sideX + dz * sideZ) / (d + 4), low: ((c.id >> 3) & 7) === 4 });
+    }
+    audio.street(pass, pan, horn, this.views[0].cam.mode === 3);
   }
   ground(s) {
     const n = P.nearest(this.session.track, s.x, s.z, s.ti), H = this.world.H;
@@ -377,6 +400,10 @@ export class Race {
       c.setFar(d > reach + (c.isFar ? -2 : 2));
     }
     this.cones?.update(dt, list.map((l) => l.s));
+    if (this.traffic) {
+      this.traffic.update(dt, S.traffic, this.views.map((v) => v.camera), H.xz, this.world.mood.lit);
+      if (!first) this.street(dt);
+    }
     this.world.update(this.t, this.views[0].camera);
   }
   // Nur die Darstellung wechseln. Physik, Session, Kamera und Punkte bleiben bestehen.
@@ -389,6 +416,10 @@ export class Race {
     const spud=this.gfx.potato!==this.potato, changeDetail=spud || (this.sceneQuality===0)!==(q===0);
     this.potato=this.gfx.potato;
     this.world.dispose();
+    if (this.traffic) {
+      this.traffic.dispose();
+      (this.traffic = new Traffic(this.scene, q, this.potato)).load(this.base).catch(() => {});
+    }
     this.world=buildWorld(this.scene,S.track,P,q,this.hour,this.potato);
     if(changeDetail) this.light();
     this.world.update(this.t,this.views[0].camera);
@@ -440,6 +471,7 @@ export class Race {
     for (const v of this.views) (v.hud.dispose(), v.box.remove());
     this.fx?.dispose();
     this.cones?.dispose();
+    this.traffic?.dispose();
     this.world?.dispose();
     this.env?.vehicle?.dispose();
     this.env?.background.dispose();

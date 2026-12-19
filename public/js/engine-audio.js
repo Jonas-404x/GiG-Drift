@@ -170,6 +170,41 @@ export class AudioSystem {
     return cs;
   }
 
+  /** Straßenverkehr: pass 0…1 Rollgeräusch des nächsten Autos, horn {v, pan, low} oder null */
+  street(pass, pan, horn, inside) {
+    const c = this._ctx;
+    if (!c) return;
+    const t = c.currentTime, mix = this.mix.effects * (inside ? 0.45 : 1);
+    if (!this.road) {
+      const src = c.createBufferSource(), low = c.createBiquadFilter(), hum = c.createOscillator(), hg = c.createGain(), hl = c.createBiquadFilter(), g = c.createGain(), p = c.createStereoPanner();
+      src.buffer = this.noise; src.loop = true;
+      low.type = 'lowpass'; low.frequency.value = 620; low.Q.value = 0.3;
+      hum.type = 'sawtooth'; hum.frequency.value = 58; hl.type = 'lowpass'; hl.frequency.value = 210; hg.gain.value = 0.35;
+      src.connect(low).connect(g); hum.connect(hl).connect(hg).connect(g);
+      g.gain.value = 0; g.connect(p).connect(this.master);
+      src.start(); hum.start();
+      this.road = { g, p, low, hum };
+    }
+    const R = this.road;
+    R.g.gain.setTargetAtTime(pass * 0.32 * mix, t, 0.09);
+    R.p.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, pan)), t, 0.08);
+    R.low.frequency.setTargetAtTime(380 + pass * 900, t, 0.1);
+    R.hum.frequency.setTargetAtTime(46 + pass * 34, t, 0.12);
+    if (horn && !this.toot) {
+      const g = c.createGain(), f = c.createBiquadFilter(), p = c.createStereoPanner();
+      f.type = 'bandpass'; f.frequency.value = horn.low ? 620 : 1250; f.Q.value = 0.5;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.3 * horn.v * mix, t + 0.02);
+      p.pan.value = Math.max(-0.9, Math.min(0.9, horn.pan));
+      const o = (horn.low ? [233, 294] : [392, 494]).map((hz) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(); return o; });
+      f.connect(g).connect(p).connect(this.master);
+      this.toot = { g, o };
+    } else if (!horn && this.toot) {
+      this.toot.g.gain.setTargetAtTime(0, t, 0.03);
+      for (const o of this.toot.o) o.stop(t + 0.25);
+      this.toot = null;
+    }
+  }
+
   playUi(type) {
     const c = this._ctx; if (!c) return;
     const t = c.currentTime;

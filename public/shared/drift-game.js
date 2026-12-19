@@ -2,9 +2,9 @@
    Freies Driften: kein Ziel, keine Runden. Wer will, sammelt Drift-Punkte. Einsteigen geht jederzeit (join/leave).
    Dieselbe Datei läuft im Browser (Einzelspieler, Splitscreen) und auf dem Server (online). */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"));
-  else root.GiGDriftGame = factory(root.GiGDriftPhysics);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (P) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./drift-physics.js"), require("./drift-traffic.js"));
+  else root.GiGDriftGame = factory(root.GiGDriftPhysics, root.GiGDriftTraffic);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (P, TR) {
   "use strict";
   const { clamp, wrap } = P;
   const MAX = 8;
@@ -149,10 +149,13 @@
     init(ids, startsAt, options = {}) {
       const s = options.settings?.drift || {},
         num = (v, a, b, d) => clamp(Math.round(Number.isFinite(Number(v ?? NaN)) ? Number(v) : d), a, b),
-        bots = Math.min(num(s.bots, 0, 7, 0), MAX - ids.length),
+        // In der Stadt gehören die Straßen dem Verkehr, Bots gibt es nur auf den anderen Strecken
+        city = trackOf(s.track).lot?.city,
+        bots = city ? 0 : Math.min(num(s.bots, 0, 7, 0), MAX - ids.length),
         g = { track: trackOf(s.track), level: num(s.level, 0, 2, 1), collisions: s.collisions !== false, looks: options.looks || {}, startsAt, players: {} };
       const all = [...ids, ...Array.from({ length: bots }, (_, i) => "bot:" + (i + 1))];
       all.forEach((id, i) => (g.players[id] = driver(g, i, startsAt, carOf(id, g.looks[id]))));
+      if (city && num(s.traffic, 0, 3, 2)) g.traffic = TR.create(city, num(s.traffic, 0, 3, 2), (startsAt % 99991) + 1);
       return g;
     },
     /* Mitten in der Session dazukommen: freier Platz, kurz ohne Berührung. Ist alles voll, geht ein Bot. */
@@ -215,6 +218,14 @@
         driftPoints(p, dt, now);
         if (now >= p.resetUntil) on.push(p);
       }
+      if (g.traffic) {
+        TR.step(g.traffic, dt, Object.values(g.players));
+        for (const p of on)
+          for (const c of g.traffic.cars) {
+            const v = TR.touch(p, c, true);
+            if (v > 2) (p.hits++, (p.hitAt = now), (p.hit = Math.max(p.hit, v)));
+          }
+      }
       if (g.collisions)
         for (let i = 0; i < on.length; i++)
           for (let j = i + 1; j < on.length; j++) P.collide(on[i], on[j]);
@@ -232,7 +243,9 @@
           li: p.li, slot: p.slot, resetAt: p.resetAt, hitAt: p.hitAt, lastSeq: p.lastSeq,
           score: p.score, chain: Math.round(p.chain), mult: p.mult, bank: p.bank, bankAt: p.bankAt, lostAt: p.lostAt, bestDrift: p.bestDrift,
         };
-      return { players };
+      // Verkehr reicht seltener: dazwischen rollt er im Browser auf seiner Spur weiter
+      const traffic = g.traffic && (g.sent = (g.sent || 0) + 1) % 3 === 1 ? TR.pack(g.traffic) : undefined;
+      return traffic ? { players, traffic } : { players };
     },
     score: (g, id) => Math.round(g.players[id].score + g.players[id].chain * g.players[id].mult),
     detail: (g, id) => "Bester Drift " + g.players[id].bestDrift.toLocaleString("de-DE"),

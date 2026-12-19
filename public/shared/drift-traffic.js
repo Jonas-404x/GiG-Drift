@@ -210,7 +210,8 @@
           if (net.segs[o.next].rule === "p" && net.segs[o.seg].len - o.s < 6 + o.v * 2.2) return false;
         }
       // Fahrer, die gerade durchrutschen
-      for (const h of people)
+      for (const h of people) {
+        if (c.wait > 5 && hypot(h.vx, h.vz) < 1) continue; // parkt dort: langsam vorbei
         for (const lead of [0, 0.7]) {
           const x = h.x + h.vx * lead, z = h.z + h.vz * lead;
           for (let s = 0; s <= t.len; s += 3) {
@@ -218,6 +219,7 @@
             if ((p.x - x) ** 2 + (p.z - z) ** 2 < 12) return false;
           }
         }
+      }
     }
     list.push({ c, t });
     c.res = t;
@@ -284,7 +286,9 @@
     // Kreuzung
     if (p.lane && !c.res) {
       const D = p.len - c.s - K.len / 2 - 0.4;
-      if (D < 9 + (V * V) / 4.5 && !enter(T, c, people, D < -1.2)) {
+      // Nur wer vorn steht oder einem Durchfahrenden folgt, darf reservieren, sonst blockiert sich die Schlange selbst
+      const first = () => T.cars.every((o) => o === c || o.seg !== c.seg || o.s <= c.s || o.res);
+      if (D < 9 + (V * V) / 4.5 && !(first() && enter(T, c, people, D < -1.2))) {
         const at = S[c.next].at, claim = T.claims.get(at);
         follow(D, 0, 0.5);
         if (c.wait > 5 && D < 4 && (!claim || claim.wait < c.wait - 2)) (c.claim = at), T.claims.set(at, c);
@@ -300,7 +304,7 @@
         for (let d = 2; d < 17 && ok; d += 3) {
           const q = along(c, d), x = q.x + q.uz * to, z = q.z - q.ux * to;
           ok = clear(T, x, z, K.w);
-          for (const l of [T.cars, people]) for (const o of l) if (o !== c && ok && hypot(o.x - x, o.z - z) < 2.4) ok = false;
+          for (const l of [T.cars, people]) for (const o of l) if (o !== c && ok && hypot(o.x - x, o.z - z) < 2.1) ok = false;
         }
         // Über die Mitte nur ohne Gegenverkehr
         if (ok && to < -1)
@@ -378,8 +382,11 @@
     c.vx *= k;
     c.vz *= k;
     c.vh *= exp(-dt * 2.6);
-    c.ox0 += c.vx * dt;
-    c.oz0 += c.vz * dt;
+    // Was längs der Spur rutscht, ist einfach ein Stück Weg; nur der Rest bleibt Versatz
+    const ux = sin(c.path), uz = cos(c.path), f = max(0, c.vx * ux + c.vz * uz) * dt;
+    c.s += f;
+    c.ox0 += c.vx * dt - f * ux;
+    c.oz0 += c.vz * dt - f * uz;
     c.oh0 = wrap(c.oh0 + c.vh * dt);
     for (const d of [-K.base, K.base])
       T.city.contact(c.x + sin(c.heading) * d, c.z + cos(c.heading) * d, K.w / 2, (nx, nz, push) => {

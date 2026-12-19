@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 
 test("Ab Mittel laden lokale Fahrer auch im Splitscreen die vollständigen Fahrzeugmodelle",async t=>{
   const THREE=await import("three");
-  global.window={GiGDriftTune:require("../public/shared/drift-tune"),GiGDriftPhysics:require("../public/shared/drift-physics")};
+  global.window={GiGDriftTune:require("../public/shared/drift-tune"),GiGDriftPhysics:require("../public/shared/drift-physics"),GiGDriftTraffic:require("../public/shared/drift-traffic")};
   t.after(()=>{delete global.window});
   const {GLTFLoader}=await import("three/addons/loaders/GLTFLoader.js");
   const calls=[];
@@ -69,7 +69,7 @@ test("Presets bleiben im Pausenmenü sichtbar und setzen die Auflösung zurück"
 
 test("Grafikwechsel in der Pause erhält Session und Kameras",async t=>{
   const THREE=await import("three"),P=require("../public/shared/drift-physics");
-  global.window={GiGDriftTune:require("../public/shared/drift-tune"),GiGDriftPhysics:P};
+  global.window={GiGDriftTune:require("../public/shared/drift-tune"),GiGDriftPhysics:P,GiGDriftTraffic:require("../public/shared/drift-traffic")};
   const ctx=new Proxy({measureText:()=>({width:42})},{get:(target,k)=>target[k]||(()=>ctx)});
   global.document={createElement:()=>({getContext:()=>ctx})};
   t.after(()=>{delete global.window;delete global.document});
