@@ -14,6 +14,7 @@ import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS, clock } fr
 import { MOODS, TIMES } from "./sky.js";
 import { tuning, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
 import { icon } from "./icons.js";
+import { ART, nivo } from "./art.js";
 import { DriftAccount, PERKS } from "./account.js";
 
 const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TUNE = window.GiGDriftTune, { LIGHT } = TUNE, $ = (s, r = document) => r.querySelector(s);
@@ -91,7 +92,7 @@ const applyGfx = () => {
 };
 applyGfx();
 let music = null, garage = null, race = null, screen = "", mode = "solo", last = performance.now(), lastStart = null;
-const part = { teile: "front", licht: "glow" }; // aufgeklappter Abschnitt je Reiter
+const part = { teile: "", licht: "glow" }; // aufgeklappter Abschnitt je Reiter
 let who = 0, tab = "auto", setTab = "grafik", bindSet = "solo", waiting = null, from = "";
 // Wessen Auto gerade in der Garage steht: 0 = eigenes, sonst Gast im Splitscreen
 const carNow = () => (who ? save.guests[who - 1] : save.car);
@@ -227,8 +228,8 @@ const gameRows = () => `<div class="rows">${race || net.room ? "" : toggle("Auto
 
 const SCREENS = {
   home: () => `<div class="logo"><h1>GIG-DRIFT</h1><p lang="ja" aria-hidden="true">夜走り</p></div>
-    <nav class="gates">${[["solo", "Einzelspieler", "Frei driften, mit oder ohne Bots", "big"], ["local", "Splitscreen", "Zu zweit bis viert", ""], ["online", "Online", "Lobby mit Freunden", ""], ["garage", "Garage", "Autos ansehen und umbauen", "big low"]]
-      .map(([a, t, s, c]) => `<button class="gate ${c}" data-act="go" data-v="${a}"><img src="img/${a}.webp" alt="" decoding="async"><span><b>${t}</b><small>${s}</small></span></button>`).join("")}</nav>
+    <nav class="gates">${[["solo", "Einzelspieler", "Frei driften, allein oder im Verkehr", "big"], ["local", "Splitscreen", "Zu zweit bis viert", ""], ["online", "Online", "Lobby mit Freunden", ""], ["garage", "Garage", "Autos ansehen und umbauen", "big low"]]
+      .map(([a, t, s, c]) => `<button class="gate ${c}" data-act="go" data-v="${a}">${ART[a]}<span><b>${t}</b><small>${s}</small></span></button>`).join("")}</nav>
     <div class="pair"><button class="row solo" data-act="go" data-v="settings">${icon("gear")}<span>Einstellungen</span></button><button class="row solo" data-act="graphics">${icon("grafik")}<span>Grafik</span><em>${graphicsLabel()}</em></button></div>
     <div class="sites"><a href="https://gig-games.onrender.com" target="_blank" rel="noopener">${icon("dice")}<span><b>GiG Games</b><small>Partyspiele mit Freunden</small></span>${icon("away")}</a><a href="https://gig-race.onrender.com" target="_blank" rel="noopener">${icon("flag")}<span><b>GiG Race (Beta)</b><small>Rennen, bald online</small></span>${icon("away")}</a></div>`,
   solo: () => head("Einzelspieler", "単走") + `<div class="scroll">${driveSettings(save.drift, 7)}</div><button class="main" data-act="go" data-v="pick">Weiter</button>`,
@@ -263,7 +264,7 @@ const SCREENS = {
   garage: () => {
     const l = lookOf(carNow()), list = tabsOf(l.car), W = garage.car?.model.id === l.car ? garage.car.model.info.wheels : null, deg = (w) => (w ? Math.round(((w.camber * 180) / Math.PI) * 2) / 2 : 0);
     if (!list.some((t) => t[0] === tab)) tab = "auto";
-    return head("Garage", "車庫") + `<div class="split">${rail(list, tab, "tab")}<div class="scroll">${tuning(l, tab, [deg(W?.f), deg(W?.r)], part[tab], (v) => (account.may(v) ? "" : account.profile ? "ab Stufe " + PERKS[v] : "mit Konto"))}</div></div>`;
+    return head("Garage", "車庫") + `<div class="split">${rail(list, tab, "tab")}<div class="scroll">${tuning(l, tab, [deg(W?.f), deg(W?.r)], part[tab], (v) => (account.may(v) ? "" : account.profile ? "ab Stufe " + PERKS[v] : "mit Konto"), lookOf)}</div></div>`;
   },
   settings: () => head("Einstellungen", "設定") + `<div class="split">${rail(Object.entries(TABS).map(([k, [n]]) => [k, n]), setTab, "settab")}<div class="scroll"><div class="rows">${TABS[setTab][1].map(optRow).join("")}</div>${setTab === "steuerung" ? bindRows() : setTab === "spiel" ? gameRows() : ""}</div></div>`,
   pause: () => {
@@ -302,6 +303,7 @@ function show(name) {
   }
   sub = page;
   corner();
+  $("#nivo").hidden = !!race || name !== "home";
   if (race) return;
   if (was === "garage" && name !== "garage") garage.close();
   // Außerhalb von Garage und Autowahl steht immer das eigene Auto da
@@ -317,7 +319,7 @@ function show(name) {
 }
 const showCar = () => {
   if (bench.on) bench.stop(), tune();
-  return garage.setLook(lookOf(carNow())).catch(() => toast("Das Auto konnte nicht geladen werden."));
+  return garage.setLook(lookOf(carNow())).catch(() => toast(`${P.CARS[carNow()].name} konnte nicht geladen werden. Zum erneuten Versuch noch mal antippen.`));
 };
 /* Bilder der Teile in die Kacheln setzen, sobald sie gezeichnet sind */
 function thumbs() {
@@ -325,7 +327,7 @@ function thumbs() {
   const set = (key, url) => {
     for (const e of document.querySelectorAll("#panel [data-pic]")) if (e.dataset.pic === key) (e.style.backgroundImage = `url(${url})`), e.classList.add("on");
   };
-  garage.thumbs(picsFor(lookOf(carNow()), tab, part[tab]), set);
+  garage.thumbs(picsFor(lookOf(carNow()), tab, part[tab], lookOf), set);
 }
 
 /* Knöpfe unter dem Auto: wechseln, öffnen, einsteigen, Licht, Motor */
@@ -611,7 +613,9 @@ const ACT = {
   },
   preset: (b) => (look(PRESETS[b.dataset.v]), show(screen)),
   car: (b) => {
+    // Auch beim gleichen Auto: hat das Laden vorhin nicht geklappt, ist das der zweite Versuch
     if (b.dataset.v !== carNow()) look({ car: b.dataset.v });
+    else if (garage.car?.model.id !== b.dataset.v && !garage.loading) showCar();
     show(screen);
   },
   next: (b) => {
@@ -625,6 +629,13 @@ const ACT = {
     const v = b.dataset.v, on = part[tab] !== v;
     part[tab] = on ? v : "";
     show(screen);
+    if (tab === "teile") {
+      garage.aim(on ? v : "");
+      const s = $("#panel .scroll");
+      s.scrollTop = 0;
+      s.classList.add("swap");
+      return $(on ? ".up" : `.kit [data-v="${v}"]`, s)?.focus({ preventScroll: true });
+    }
     if (on) garage.aim(PART_SHOT[v] || v), $(".fold.on")?.classList.add("new"), $(".fold.on")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   },
   multi: (b) => {
@@ -832,6 +843,7 @@ function loop(t) {
 }
 
 /* ---------- Start ---------- */
+$("#nivo").innerHTML = nivo();
 const q = new URLSearchParams(location.search), code = (q.get("join") || "").toUpperCase();
 newGarage();
 garage.show(true);

@@ -9,6 +9,7 @@ import { plateTex, bannerTex, carbonTex, titanTex } from "./decals.js";
 import { Dice } from "./dice.js";
 import { Dash, DASH } from "./dash.js";
 import { cheapen } from "./cheap.js";
+import { livery, dropLivery, wrapPaint } from "./livery.js";
 const TUNE = window.GiGDriftTune, { LIGHT } = TUNE, { clamp, degToRad } = THREE.MathUtils;
 
 export const PAINTS = [
@@ -115,7 +116,20 @@ function common() {
   });
 }
 
+/* Leere Folie: gilt, solange kein Design gewählt ist */
+const blank = () => (blank.t ??= Object.assign(new THREE.DataTexture(new Uint8Array(4), 1, 1), { needsUpdate: true }));
+
 /* ---------- Laden ---------- */
+/* Wackelige Leitung oder aufwachender Server: erst nach drei Versuchen aufgeben */
+async function stubborn(job) {
+  for (let n = 0; ; n++)
+    try {
+      return await job();
+    } catch (e) {
+      if (n > 1) throw e;
+      await new Promise((ok) => setTimeout(ok, 700 * (n * 2 + 1)));
+    }
+}
 const cache = new Map();
 let loader;
 const newLoader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/addons/libs/draco/gltf/"));
@@ -124,7 +138,7 @@ export function loadCar(id = "s15", low = false, base = "models/", onprogress) {
   const key = id + (low === "far" ? "_far" : low ? "_low" : "");
   if (!cache.has(key)) {
     loader ??= newLoader();
-    const job = Promise.all([loader.loadAsync(base + key + ".glb", onprogress), fetch(`${base}${id}.json`).then((r) => r.json())]).then(([g, info]) => prepare(g, info, id, low));
+    const job = Promise.all([stubborn(() => loader.loadAsync(base + key + ".glb", onprogress)), stubborn(() => fetch(`${base}${id}.json`).then((r) => r.json()))]).then(([g, info]) => prepare(g, info, id, low));
     job.catch(() => cache.delete(key));
     cache.set(key, job);
   }
@@ -135,7 +149,7 @@ const kits = new Map(), done = new Map();
 function piece(key, url, make) {
   if (!kits.has(key)) {
     loader ??= newLoader();
-    const job = loader.loadAsync(url).then((g) => (done.set(key, make(g)), done.get(key)));
+    const job = stubborn(() => loader.loadAsync(url)).then((g) => (done.set(key, make(g)), done.get(key)));
     job.catch(() => kits.delete(key));
     kits.set(key, job);
   }
@@ -247,6 +261,14 @@ function prepare(gltf, info, id, low) {
       parts.push([name, g, mat]);
     });
     for (const k in bins) if (bins[k].length) parts.push([k, merge(bins[k])]);
+    if (!flap && root.name !== "body" && info.pivots[root.name])
+      for (const [name, g] of parts)
+        if (name === "paint" || name === "bonnet") {
+          // Lage am geschlossenen Auto: Designs laufen so über Türen und Hauben durch
+          const n = g.attributes.position.count, at = new Float32Array(n * 3);
+          for (let i = 0; i < n; i++) at.set(info.pivots[root.name], i * 3);
+          g.setAttribute("aOff", new THREE.BufferAttribute(at, 3));
+        }
     if (flap) {
       for (const p of parts) p[1].translate(...info.pivots[root.name]);
       extra.push(...parts);
@@ -361,6 +383,7 @@ export class Car {
     this.model = model;
     this.base = base;
     this.q = q;
+    this.own = own;
     this.group = new THREE.Group();
     this.group.rotation.order = "YXZ";
     this.body = new THREE.Group();
@@ -370,6 +393,8 @@ export class Car {
       paint: q > 0 ? new THREE.MeshPhysicalMaterial({ roughness: 0.36, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ roughness: 0.22, metalness: 0.25, side: THREE.DoubleSide }),
       rim: new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.95, side: THREE.DoubleSide }),
     };
+    this.wrap = { uLiv: { value: blank() } };
+    wrapPaint(this.mats.paint, this.wrap);
     if (reflection) {
       // Lokale Instanzen, damit die Garage und andere Fahrzeuge unverändert bleiben.
       for (const role of ["glass", "chrome", "mirror"]) this.mats[role] = C[role].clone();
@@ -552,7 +577,15 @@ export class Car {
     this.mats.paint.color.set(l.paint);
     this.coat(l.coat);
     this.mats.rim.color.set(l.rim);
+    this.dress(l);
     this.tune();
+  }
+  /* Design auflegen. Das eigene Auto scharf, fremde mit einem Viertel der Bildpunkte */
+  dress(l) {
+    const was = this.foil;
+    this.foil = l.liv ? livery(l, this.model.info, this.own && this.q > 0 ? 2048 : 1024) : null;
+    dropLivery(was);
+    this.wrap.uLiv.value = this.foil ? this.foil.t : blank();
   }
   /* Lackart: Glanz ist der Grundzustand, alles andere weicht davon ab */
   coat(kind) {
@@ -807,6 +840,7 @@ export class Car {
   }
   dispose() {
     this.dead = true;
+    dropLivery(this.foil);
     this.group.removeFromParent();
     this.bulbGeo?.forEach((g) => g?.dispose());
     this.sign?.geometry.dispose();

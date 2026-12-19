@@ -6,6 +6,45 @@ import { Car, loadCar, loadKit, loadPiece, EYES, hasStrobe, BAY_FLASH } from "./
 
 const { LIGHT } = window.GiGDriftTune;
 
+/* Die Sonne: ein großes Leuchtschild, das fest am Platz steht. Man fährt mit der Kamera daran vorbei,
+   von hinten sieht man Rahmen und Streben. */
+function sunSign(q) {
+  const g = new THREE.Group(), R = 7.4;
+  const face = canvasTex(1024, 1024, (c, w, h) => {
+    const l = c.createLinearGradient(0, 0, 0, h);
+    l.addColorStop(0, "#f2683c");
+    l.addColorStop(0.55, "#dd3b22");
+    l.addColorStop(1, "#8e1d14");
+    c.fillStyle = l;
+    c.fillRect(0, 0, w, h);
+    // Lamellen, die nach unten breiter werden
+    c.fillStyle = "rgba(60,8,5,.9)";
+    for (let i = 0, y = h * 0.6; i < 7; i++, y += h * 0.062) c.fillRect(0, y, w, 5 + i * 5);
+    c.fillStyle = "rgba(90,14,8,.42)";
+    c.font = `900 560px "Yu Gothic UI","Yu Gothic","Hiragino Sans","Noto Sans JP","Meiryo",sans-serif`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("走", w / 2, h * 0.36);
+  });
+  const glow = new THREE.MeshBasicMaterial({ map: face, fog: false, toneMapped: false }), dark = new THREE.MeshStandardMaterial({ color: 0x1a100d, roughness: 0.7, metalness: 0.4, fog: false });
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(R, 96), glow), back = new THREE.Mesh(new THREE.CircleGeometry(R, 64).rotateY(Math.PI), dark), rim = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.12, R + 0.12, 0.5, 96, 1, true).rotateX(Math.PI / 2), dark);
+  back.position.z = -0.42;
+  rim.position.z = -0.2;
+  const tube = new THREE.Mesh(new THREE.TorusGeometry(R + 0.12, 0.055, 8, q ? 140 : 72), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff8a52).multiplyScalar(2.2), fog: false }));
+  tube.position.z = 0.1;
+  g.add(disc, back, rim, tube);
+  for (const x of [-4.6, 4.6]) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.22, 7, 0.22), dark);
+    p.position.set(x, -5, -0.75);
+    g.add(p);
+  }
+  // Steht der Ansicht gegenüber, mit der die Garage aufgeht
+  const a = 0.78;
+  g.position.set(-Math.sin(a) * 17, 5.2, -Math.cos(a) * 17);
+  g.rotation.y = a;
+  return g;
+}
+
 /* Kamerafahrten: yaw 0 = von vorn, Mitte (x, y, z) am Auto */
 const SHOTS = {
   home: { yaw: 0.72, pitch: 0.09, dist: 7.6, x: 0, y: 0.62, z: 0 },
@@ -68,26 +107,7 @@ export class Garage {
     floor.receiveShadow = true;
     s.add(floor);
     s.add((this.back = new Backdrop(gfx.q)).group);
-    // Sonne: bleibt immer hinter dem Auto, dreht mit der Kamera
-    const sun = canvasTex(1024, 1024, (g, w, h) => {
-      const l = g.createLinearGradient(0, 0, 0, h);
-      l.addColorStop(0, "#f2683c");
-      l.addColorStop(0.55, "#dd3b22");
-      l.addColorStop(1, "#8e1d14");
-      g.fillStyle = l;
-      g.beginPath();
-      g.arc(w / 2, h / 2, w / 2 - 4, 0, 7);
-      g.fill();
-      g.globalCompositeOperation = "source-atop";
-      g.fillStyle = "rgba(90,14,8,.34)";
-      g.font = `900 620px "Yu Gothic UI","Yu Gothic","Hiragino Sans","Noto Sans JP","Meiryo",sans-serif`;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillText("走", w / 2, h * 0.43);
-    });
-    this.sun = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), new THREE.MeshBasicMaterial({ map: sun, transparent: true, fog: false, toneMapped: false, depthWrite: false }));
-    this.sun.renderOrder = -1;
-    s.add(this.sun);
+    s.add((this.sign = sunSign(gfx.q)));
     const key = (this.key = new THREE.SpotLight(0xfff0e0, 30, 24, 0.62, 0.8, 1.6));
     key.position.set(3.5, 7, 3);
     key.castShadow = gfx.q > 0;
@@ -183,22 +203,30 @@ export class Garage {
     const car = this.car;
     if (!car) return;
     this.todo = [];
+    this.want = want;
     for (const [key, kind, id] of want) {
       if (this.pics.has(key)) {
         done(key, this.pics.get(key));
         continue;
       }
       try {
+        if (kind === "car") {
+          const m = await loadCar(id.car, "far");
+          await loadKit(id, true).catch(() => {});
+          if (this.dead || this.want !== want) return;
+          this.todo.push({ key, kind, id, P: m, done });
+          continue;
+        }
         const P = kind === "wheel" ? (id === "orig" || id === car.model.id ? { parts: car.wheels[0].own } : await loadPiece(kind, id, !!car.model.low)) : await loadPiece("part", car.model.id, false);
-        if (this.dead || this.car !== car) return;
+        if (this.dead || this.car !== car || this.want !== want) return;
         this.todo.push({ key, kind, id, P, car, done });
       } catch { /* ohne Bild bleibt der Name */ }
     }
   }
   snap() {
     const t = this.todo.shift();
-    if (!t || t.car !== this.car) return;
-    const W = 192, H = 132, r = this.gfx.renderer, pr = r.getPixelRatio();
+    if (!t || (t.car && t.car !== this.car)) return;
+    const whole = t.kind === "car", W = whole ? 288 : 192, H = whole ? 162 : 132, r = this.gfx.renderer, pr = r.getPixelRatio();
     if (!this.studio) {
       const s = (this.studio = new THREE.Scene()), l = new THREE.DirectionalLight(0xfff2e2, 2.6), b = new THREE.DirectionalLight(0xff8a5a, 1.6);
       s.environment = this.env;
@@ -208,12 +236,23 @@ export class Garage {
       s.add(l, b);
       this.lens = new THREE.PerspectiveCamera(26, W / H, 0.05, 60);
     }
-    let g;
-    if (t.kind === "wheel") this.car.add((g = new THREE.Group()), t.P.parts);
+    let g, one;
+    if (whole) {
+      // Ganzes Auto in der Fernfassung, mit allem, was daran eingestellt ist
+      one = new Car(t.P, { ...t.id, glow: "" }, 1, undefined, null, false);
+      one.contact.visible = one.beam.visible = false;
+      one.turn?.(0.32);
+      one.lamps(0, 0, 1);
+      one.body.traverse((m) => m.userData.role === "glass" && (m.material = one.mats.dark ??= new THREE.MeshStandardMaterial({ color: 0x0b0e10, roughness: 0.12 })));
+      g = one.group;
+      g.updateMatrixWorld(true);
+    } else if (t.kind === "wheel") this.car.add((g = new THREE.Group()), t.P.parts);
     else g = this.car.part(t.id, t.P);
     if (!g.children.length) return;
-    const ball = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere()), back = /^(wing|diffuser|exhaust)/.test(t.id);
-    const dir = (t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1)).normalize();
+    this.lens.aspect = W / H;
+    this.lens.updateProjectionMatrix();
+    const ball = whole ? new THREE.Sphere(new THREE.Vector3(0, 0.56, 0), 1.32) : new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere()), back = /^(wing|diffuser|exhaust)/.test(t.id);
+    const dir = (whole ? new THREE.Vector3(1, 0.3, 0.86) : t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1)).normalize();
     this.lens.position.copy(ball.center).addScaledVector(dir, (ball.radius * (t.kind === "wheel" ? 0.94 : 0.86)) / Math.tan(THREE.MathUtils.degToRad(13)));
     this.lens.lookAt(ball.center);
     this.studio.add(g);
@@ -235,8 +274,9 @@ export class Garage {
     c.height = H;
     c.getContext("2d").drawImage(G, 0, G.height - H, W, H, 0, 0, W, H);
     this.studio.remove(g);
+    one?.dispose();
     const url = c.toDataURL("image/webp", 0.86);
-    if (this.pics.size > 120) this.pics.clear();
+    if (this.pics.size > 160) this.pics.clear();
     this.pics.set(t.key, url);
     t.done(t.key, url);
   }
@@ -408,10 +448,6 @@ export class Garage {
       else c.setViewOffset(w, h, 0, h * 0.27, w, h);
     } else if (Math.abs(c.fov - (this.lastFov || 0)) > 0.001) c.updateProjectionMatrix();
     this.lastFov = c.fov;
-    // Vom Fahrersitz aus steht die Sonne vor der Haube
-    const front = this.in > 0.5;
-    this.sun.position.set(front ? 0 : -Math.sin(yaw) * 6.5, 1.75, front ? 9 : -Math.cos(yaw) * 6.5);
-    this.sun.rotation.y = front ? Math.PI : yaw;
     if (this.todo.length && this.t >= (this.nextSnap || 0)) { this.snap(); this.nextSnap = this.t + 0.075; }
     const stamp = car ? [car.body.position.y, ...Object.values(car.flaps).map(f => f.now)].map(v => Math.round(v * 2000)).join(",") : "";
     if (this.t < this.shadowUntil || stamp !== this.shadowStamp || this.revs) this.key.shadow.needsUpdate = true;
