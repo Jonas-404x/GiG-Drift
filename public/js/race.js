@@ -17,6 +17,7 @@ import { parked } from "./zone.js";
 import { Bay } from "./bay.js";
 import { icon } from "./icons.js";
 import { Debris } from "./crash.js";
+import { Photo } from "./photo.js";
 import { MAPS, keyName } from "./input.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
@@ -209,13 +210,16 @@ export class Race {
     this.shop = new Shop(this, v);
     this.onshop?.(this.views.indexOf(v));
   }
+  shoot(onclose) {
+    if (!this.shop && !this.photo) this.photo = new Photo(this, this.views[0], onclose);
+  }
   leaveShop() {
     const s = this.shop;
     this.shop = null;
     s?.close();
   }
   offerShop(v, s) {
-    const g = this.session.track.lot?.city?.garage, on = !!g && !this.shop && !!this.onshop && this.session.now() >= this.session.startsAt && parked(g, s);
+    const g = this.session.track.lot?.city?.garage, on = !!g && !this.shop && !this.photo && !!this.onshop && this.session.now() >= this.session.startsAt && parked(g, s);
     if (on === !!v.ready) return;
     v.ready = on;
     if (!v.offer) {
@@ -460,14 +464,14 @@ export class Race {
         this.enterShop(v);
         c.reset = c.sw.right = false;
       }
-      if (this.shop) {
-        // Solange geschraubt wird, stehen alle Autos dieses PCs mit angezogener Handbremse
+      if (this.shop || this.photo) {
+        // Solange geschraubt oder fotografiert wird, stehen alle Autos dieses PCs mit angezogener Handbremse
         Object.assign(c, { axis: 0, throttle: 0, tilt: 0, drift: true, reset: false, cam: false, horn: false, sw: {} });
         v.look = NEUTRAL;
         v.back = false;
       }
       if (c.reset && S.now() >= S.startsAt) S.reset(v.id);
-      if (c.repair && !this.shop) this.mend(v);
+      if (c.repair && !this.shop && !this.photo) this.mend(v);
       const was = v.told ?? LIGHT.head, w = c.sw;
       if (w.light) v.li ^= LIGHT.head;
       if (w.high) v.li = (v.li ^ LIGHT.high) | LIGHT.head;
@@ -599,6 +603,7 @@ export class Race {
     }
     this.step(dt * smooth(0, 1, this.pace));
     this.shop?.frame(dt);
+    this.photo?.frame(dt);
     this.adjust(dt);
     this.gfx.render(dt);
   }
@@ -615,6 +620,7 @@ export class Race {
     this.dead = true;
     this.ready = false;
     this.leaveShop();
+    this.photo?.close();
     this.gfx.views = [];
     for (const id of [...this.cars.keys()]) this.remove(id);
     for (const v of this.views) (v.hud.dispose(), v.box.remove());

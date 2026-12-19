@@ -104,3 +104,21 @@ test("Bots rammen einen langsamen oder stehenden Menschen nicht", () => {
       assert.ok(hard <= 1, `${track} ${park ? "geparkt" : "langsam"}: ${hard} harte Stöße`);
     }
 });
+test("Tandem: dicht nebeneinander driften zählt mehr, allein oder entgegen nicht", () => {
+  const G = require("../public/shared/drift-game.js");
+  const run = (gap, flip) => {
+    const g = G.init(["a", "b"], 0, { settings: { drift: { track: "yard", bots: 0, damage: false } }, looks: {} }), r = { connected: new Set(["a", "b"]), controls: {} }, c = { axis: 0.2, throttle: 1, drift: false, tilt: 0 };
+    r.controls = { a: c, b: c };
+    const put = (id, x, s) => Object.assign(g.players[id], { x, z: -20 * s, heading: 0.6 + (s < 0 ? Math.PI : 0), vx: 0, vz: 16 * s, wheel: 18, speed: 16, slip: 0.6 });
+    put("a", 0, 1);
+    put("b", gap, flip ? -1 : 1);
+    let duo = 1;
+    for (let i = 1; i < 25; i++) G.tick(g, 1 / 60, 5000 + i * 16, r), (duo = Math.max(duo, g.players.a.duo));
+    return [duo, g.players.a.chain];
+  };
+  const near = run(4), far = run(40), against = run(4, true);
+  assert.equal(near[0], 3);
+  assert.equal(far[0], 1);
+  assert.equal(against[0], 1);
+  assert.ok(near[1] > far[1] * 2, near[1] + " " + far[1]);
+});

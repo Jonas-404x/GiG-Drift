@@ -212,7 +212,7 @@ const cap = (a, map) => `<kbd${["hand", "nitro"].includes(a) && map === "solo" ?
 /* Tastenübersicht: Fahrtasten wie auf der Tastatur angeordnet, der Rest daneben */
 const keyCard = (map = "solo", title = "Steuerung") => `<div class="keycard"><h2>${title}</h2><div class="drive"><div class="cross">${cap("gas", map)}${cap("left", map)}${cap("brake", map)}${cap("right", map)}</div><dl>
   <div><dt>${cap("hand", map)}</dt><dd>Handbremse</dd></div><div><dt>${cap("nitro", map)}</dt><dd>Nitro</dd></div><div><dt>${cap("gas", map)}${cap("brake", map)}</dt><dd>Burnout</dd></div></dl></div>
-  <dl class="more">${[["cam", "Ansicht"], ["center", "Kamera mittig"], ["reset", "Zurücksetzen"], ["repair", "Reparieren"], ["light", "Licht"], ["strobe", "Blitzer"], ["neon", "Unterboden"], ["horn", "Hupe"], ["hazard", "Warnblinker"]].map(([a, n]) => `<div><dt>${cap(a, map)}</dt><dd>${n}</dd></div>`).join("")}</dl></div>`;
+  <dl class="more">${[["cam", "Ansicht"], ["center", "Kamera mittig"], ["reset", "Zurücksetzen"], ["repair", "Reparieren"], ["photo", "Fotomodus"], ["light", "Licht"], ["strobe", "Blitzer"], ["neon", "Unterboden"], ["horn", "Hupe"], ["hazard", "Warnblinker"]].map(([a, n]) => `<div><dt>${cap(a, map)}</dt><dd>${n}</dd></div>`).join("")}</dl></div>`;
 function driveSettings(d, maxBots) {
   return `<div class="tracks" role="radiogroup" aria-label="Strecke">${Object.values(P.TRACKS).map((t) => `
       <button class="track ${t.mood}" role="radio" aria-checked="${t.id === d.track}" data-act="track" data-v="${t.id}">
@@ -295,7 +295,7 @@ const SCREENS = {
     const on = race?.session.online, host = on && net.room?.hostId === net.id;
     const b = (a, i, t, v = "") => `<button data-act="${a}" data-v="${v}">${icon(i)}<span>${t}</span></button>`, me = race?.session.humans.length === 1 && race.session.info(race.session.humans[0]);
     return `<div class="stop"><h1>${on ? "Menü" : "Pause"}</h1><p>${race?.session.track.def.name || ""}${me ? ` · ${Math.round(me.score || 0).toLocaleString("de-DE")} Punkte` : ""}</p></div>
-      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("time", "clock", "Uhrzeit · " + clock(opt.time))}${b("graphics", "grafik", "Grafik · " + graphicsLabel())}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
+      <nav><button class="main" data-act="resume">${icon("play")}<span>Weiterfahren</span></button>${on ? (host ? b("end", "users", "Alle zurück in die Lobby") : "") : b("again", "again", "Neu starten")}${b("photo", "photo", "Fotomodus")}${b("time", "clock", "Uhrzeit · " + clock(opt.time))}${b("graphics", "grafik", "Grafik · " + graphicsLabel())}${b("go", "gear", "Einstellungen", "settings")}${b("quit", "out", on ? "Lobby verlassen" : "Zum Menü")}</nav>
       <aside>${race?.session.humans.length > 1 ? keyCard("p1", "Tastatur links") + keyCard("p2", "Tastatur rechts") : keyCard()}</aside>`;
   },
 };
@@ -531,7 +531,7 @@ function openMap(on) {
 }
 function pause(on) {
   openMap(false);
-  if (!race?.ready || toMenu.busy || going || race.shop) return;
+  if (!race?.ready || toMenu.busy || going || race.shop || race.photo) return;
   // Allein und im Splitscreen läuft die Zeit aus; online geht die Runde hinter dem Menü weiter
   if (!race.session.online) {
     race.hold(on);
@@ -542,6 +542,16 @@ function pause(on) {
   input.keys.clear();
   show(on ? "pause" : "");
   if (!on) document.activeElement?.blur?.();
+}
+/* Fotomodus: allein bleibt die Zeit stehen, online läuft die Runde weiter */
+function shoot() {
+  openMap(false);
+  if (!race?.ready || toMenu.busy || going || race.shop || race.photo) return;
+  if (!race.session.online) race.hold(true), audio.fade(0, 0.7);
+  show("");
+  input.active = false;
+  input.keys.clear();
+  race.shoot(() => race?.ready && pause(false));
 }
 
 /* ---------- Online ---------- */
@@ -726,6 +736,7 @@ const ACT = {
     who = +b.dataset.v;
     show(screen);
   },
+  photo: shoot,
   damage: () => {
     const on = (online() ? net.room.settings : save.drift).damage === false;
     if (race && !race.session.online) race.session.setDamage(on);
@@ -940,6 +951,7 @@ addEventListener("keydown", (e) => {
 }, true);
 addEventListener("keydown", (e) => {
   if (race && !e.repeat && !screen && (MAPS.solo.map.includes(e.code) || MAPS.p1.map.includes(e.code))) return openMap(!bigmap);
+  if (race && !e.repeat && !screen && (MAPS.solo.photo.includes(e.code) || MAPS.p1.photo.includes(e.code))) return shoot();
   if (e.code === "Escape") {
     if (bigmap) openMap(false);
     else if (race?.shop) {

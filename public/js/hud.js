@@ -34,7 +34,7 @@ export class Hud {
     this.el.innerHTML = `
       <div class="h-tl"><div class="h-who"></div><b class="h-score" data-k="score"></b><div class="h-best" data-k="best"></div></div>
       <button class="h-map" aria-label="Karte öffnen" tabindex="-1"><canvas></canvas><span></span></button>
-      <div class="h-drift"><div class="h-chain"><span data-k="chain"></span><b data-k="mult"></b></div><div class="h-rank"><span data-k="angle"></span><span data-k="rank"></span></div></div>
+      <div class="h-drift"><div class="h-chain"><span data-k="chain"></span><b data-k="mult"></b></div><div class="h-rank"><span data-k="angle"></span><span data-k="rank"></span></div><div class="h-duo"><span>Tandem</span><b data-k="duo"></b></div></div>
       <div class="h-bank" aria-live="polite"></div>
       <div class="h-count"></div><div class="h-note" role="status"></div>
       <div class="h-tacho"><canvas></canvas><div class="h-speed"><b data-k="speed"></b><small class="h-unit"></small></div><div class="h-gear" data-k="gear"></div></div>`;
@@ -49,6 +49,7 @@ export class Hud {
     q(".h-map").addEventListener("click", () => onmap?.());
     this.drift = q(".h-drift");
     this.bank = q(".h-bank");
+    this.duo = q(".h-duo");
     this.count = q(".h-count");
     this.noteEl = q(".h-note");
     this.seen = {};
@@ -85,6 +86,8 @@ export class Hud {
       this.set("chain", num(p.chain));
       this.set("mult", "×" + String(p.mult).replace(".", ","));
       this.set("angle", Math.round(Math.abs(s.slip) * 57.3) + "°");
+      this.duo.classList.toggle("on", p.duo > 1);
+      if (p.duo > 1) this.set("duo", "×" + String(p.duo).replace(".", ","));
       this.set("rank", r ? r[1] + "  " + r[2] : "");
     }
     if (seen.bankAt === undefined) Object.assign(seen, { bankAt: p.bankAt, lostAt: p.lostAt });

@@ -336,6 +336,8 @@ nav .gate:active { translate: 0 4px; scale: 1; box-shadow: 0 1px 0 #0c0706; }
 .h-drift.on { opacity: 1; transform: translate(-50%, 0); }
 .h-chain { display: flex; align-items: baseline; justify-content: center; gap: .3em; font-size: calc(var(--u) * 4.6); line-height: 1; font-weight: 700; font-style: italic; letter-spacing: -.03em; }
 .h-chain b { font-size: .55em; color: #ff9a5a; }
+.h-duo { display: none; align-items: center; gap: .5em; width: fit-content; margin: .35em auto 0; padding: .2em .75em; border-radius: 99px; background: var(--red); color: #fff6ec; font-size: calc(var(--u) * 1.7); font-weight: 700; font-style: italic; text-shadow: none; }
+.h-duo.on { display: flex; animation: rise .25s var(--out); }
 .h-rank { display: flex; justify-content: center; gap: .8em; min-height: 1.5em; font-family: "IBM Plex Sans", var(--jp); font-weight: 600; color: #ffd9b0; white-space: pre; }
 .h-bank { position: absolute; left: 50%; top: 27%; translate: -50%; font-size: calc(var(--u) * 2.6); font-weight: 700; color: #ffb36a; opacity: 0; }
 .h-bank.on { animation: bank 1.5s var(--out); }
@@ -664,3 +666,32 @@ body.held.preview-graphics #game { filter:none; }
 @keyframes burst { 0% { opacity: 1; } 10% { opacity: 0; } 20% { opacity: 1; } 30% { opacity: 0; } }
 @keyframes flare { to { scale: 1.12 .9; } }
 @media (prefers-reduced-motion: reduce) { .demo i { animation: none !important; } }
+
+/* Fotomodus */
+.shooting #hud, .shooting #touch, .shooting #pause, .shooting #fps { opacity: 0; transition: none; }
+.shooting #hud *, .shooting #touch *, .shooting #pause { pointer-events: none !important; }
+.shoot { position: fixed; inset: 0; z-index: 20; color: var(--cream); }
+.shoot-pad { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+.shoot-pad:active { cursor: grabbing; }
+.shoot section { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); width: min(330px, calc(100vw - 36px)); display: grid; gap: 12px; padding: 14px 18px 16px; border-radius: 22px; background: rgb(20 12 10 / .86); box-shadow: 0 18px 50px rgb(0 0 0 / .4); transition: opacity .2s var(--out), translate .25s var(--out), visibility .25s; animation: rise .25s var(--out); }
+@keyframes rise { from { opacity: 0; translate: 0 12px; } }
+.shoot.bare section { opacity: 0; translate: 0 14px; visibility: hidden; }
+.shoot header { display: flex; align-items: center; justify-content: space-between; margin-right: -8px; }
+.shoot h2 { margin: 0; font-size: 21px; letter-spacing: -.02em; }
+.shoot header button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; }
+.shoot header button:hover { background: var(--fill-2); }
+.shoot header svg { width: 20px; height: 20px; }
+.shoot .slide { display: grid; padding: 0; min-height: 0; background: none; grid-template-columns: 1fr auto; font-size: 15px; font-weight: 600; }
+.shoot .slide output { color: var(--soft); font-variant-numeric: tabular-nums; }
+.shoot .slide input { grid-column: 1 / -1; width: 100%; margin: 0; }
+.shoot .chips button { font-size: 14px; padding: 0 12px; }
+.shoot .main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; }
+.shoot .main svg { width: 22px; height: 22px; }
+.shoot p { margin: 0; color: var(--soft); font-size: 13px; line-height: 2; }
+.shoot kbd { padding: 2px 6px; border-radius: 6px; background: var(--fill-2); color: var(--cream); font: 600 12px/1 "IBM Plex Mono", monospace; }
+.shoot kbd:not(:first-child) { margin-left: 6px; }
+.shoot-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.shoot-flash.on { animation: flash .45s ease-out; }
+@keyframes flash { from { opacity: .85; } to { opacity: 0; } }
+@media (pointer: coarse) { .shoot p { display: none; } }
+@media (max-height: 560px) { .shoot section { gap: 5px; padding: 8px 14px 12px; max-height: calc(100vh - 20px); overflow: auto; bottom: 10px; } }

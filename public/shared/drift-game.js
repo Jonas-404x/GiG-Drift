@@ -138,6 +138,8 @@
       chainTime: 0,
       mult: 1,
       calm: 0,
+      duo: 1, // Faktor fürs Tandem
+      duoFor: 0,
       bank: 0, // zuletzt gesichert, für die Anzeige
       bankAt: -1e5,
       lostAt: -1e5,
@@ -164,6 +166,25 @@
     }
     clearChain(p);
   }
+  const sliding = (p) => Math.abs(p.slip) > 0.17 && Math.abs(p.slip) < 1.5 && p.speed > 7;
+  /* Tandem: zwei Autos driften dicht beieinander in dieselbe Richtung. Je näher, desto mehr zählt der Drift: ×1,5 bis ×3.
+     Kurz reißt die Verbindung nicht ab, damit ein Wechsel der Richtung mitzählt. */
+  function tandem(g, id, p, dt, now) {
+    p.duoFor = Math.max(0, p.duoFor - dt);
+    if (sliding(p)) {
+      let near = 99;
+      for (const oid in g.players) {
+        const o = g.players[oid];
+        if (oid === id || !sliding(o) || now < o.resetUntil || (p.vx * o.vx + p.vz * o.vz) / (p.speed * o.speed) < 0.75) continue;
+        near = Math.min(near, Math.hypot(o.x - p.x, o.z - p.z));
+      }
+      if (near < 13) {
+        p.duo = near < 4.6 ? 3 : near < 7.5 ? 2 : 1.5;
+        p.duoFor = 0.8;
+      }
+    }
+    if (!p.duoFor || !p.chain) p.duo = 1;
+  }
   function driftPoints(p, dt, now) {
     const a = Math.abs(p.slip);
     if (p.chain > 0 && (p.hit > 4.5 || (a > 1.6 && p.speed > 4))) {
@@ -174,7 +195,7 @@
     if (a > 0.19 && a < 1.4 && p.speed > 7 && p.off < 0.5) {
       p.calm = 0;
       p.chainTime += dt;
-      p.chain += Math.min(1, a / 0.7) * p.speed * 9 * dt;
+      p.chain += Math.min(1, a / 0.7) * p.speed * 9 * p.duo * dt;
       p.mult = Math.min(5, 1 + Math.floor(p.chainTime / 1.6) * 0.5);
       p.nitro = Math.min(1, p.nitro + dt * 0.085 * Math.min(1, a / 0.6) * (p.speed / 20));
     } else if (p.chain > 0) {
@@ -278,6 +299,7 @@
           }
         }
         if (p.hit > 2) (p.hits++, (p.hitAt = now));
+        tandem(g, id, p, dt, now);
         driftPoints(p, dt, now);
         if (now >= p.resetUntil) on.push(p);
       }
@@ -312,7 +334,7 @@
           gear: p.gear, rpm: Math.round(p.rpm), ax: r2(p.ax), ay: r2(p.ay), speed: r2(p.speed), slip: r4(p.slip), drifting: r2(p.drifting), spin: r2(p.spin),
           off: r2(p.off), brake: r2(p.brake), nitro: r4(p.nitro), boosting: r2(p.boosting), shiftAt: p.shiftAt, ti: p.ti, loose: r2(p.loose), link: r2(p.link), side: p.side, don: r4(p.don),
           li: p.li, slot: p.slot, resetAt: p.resetAt, hitAt: p.hitAt, lastSeq: p.lastSeq,
-          score: p.score, chain: Math.round(p.chain), mult: p.mult, bank: p.bank, bankAt: p.bankAt, lostAt: p.lostAt, bestDrift: p.bestDrift,
+          score: p.score, chain: Math.round(p.chain), mult: p.mult, duo: p.duo, bank: p.bank, bankAt: p.bankAt, lostAt: p.lostAt, bestDrift: p.bestDrift,
           ...((all || p.fresh > 0) && { dents: p.dents }),
         };
         if (p.fresh > 0) p.fresh--;

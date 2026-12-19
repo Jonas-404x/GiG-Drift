@@ -601,6 +601,7 @@ export class Car {
           const m = (this.mats["bulb" + side + i] = new THREE.MeshBasicMaterial()), b = new THREE.Mesh(this.bulbGeo[i], m);
           b.position.set(at[0] * side, at[1], at[2]);
           this.body.add(b);
+          (this.globes ??= []).push(b);
           return m.color;
         }));
     }

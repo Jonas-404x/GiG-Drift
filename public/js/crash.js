@@ -266,6 +266,7 @@ export class Crash {
       o.position.set(r.x + m.x, r.y + m.y, r.z + m.z);
     };
     move(car.sign);
+    car.globes?.forEach(move);
     car.pops.forEach((p) => move(p.g));
     const pipe = car.fx?.flame.children[0]?.position;
     if (pipe) {
@@ -346,7 +347,7 @@ export class Crash {
   }
   rest() {
     const car = this.car;
-    for (const o of [car.sign, ...car.pops.map((p) => p.g)]) if (o?.userData.rest) o.position.copy(o.userData.rest);
+    for (const o of [car.sign, ...(car.globes || []), ...car.pops.map((p) => p.g)]) if (o?.userData.rest) o.position.copy(o.userData.rest);
     car.fx?.flame.position.set(0, 0, 0);
     for (const w of car.wheels) w.bend = null;
     car.bent();
