@@ -212,18 +212,37 @@ function bomb(g, seed, x0, y0, x1, y1, size) {
   const rnd = dice(seed);
   for (let y = y0, j = 0; y < y1 + size; y += size * 0.62, j++)
     for (let x = x0 + rnd() * size - size; x < x1 + size; ) {
-      const i = Math.floor(rnd() * BRANDS.length), h = size * (0.6 + rnd() * 0.55), r = (rnd() - 0.5) * 0.5;
-      if (rnd() < 0.22) {
-        seal(g, i, x, y, h * 0.52, r);
-        x += h * 0.95;
-      } else {
-        const w = widthOf(g, i, h);
-        // Ohne Grund geht eine Marke im Gewühl unter
-        if (BRANDS[i][3] === "plain") poly(g, "#15120f", [x - w * 0.55, y - h * 0.5], [x + w * 0.55, y - h * 0.5], [x + w * 0.55, y + h * 0.5], [x - w * 0.55, y + h * 0.5]);
-        brand(g, i, x, y, h, r);
-        x += w * 0.78;
-      }
+      const i = Math.floor(rnd() * BRANDS.length), h = size * (0.6 + rnd() * 0.55), r = (rnd() - 0.5) * 0.5, round = rnd() < 0.22;
+      const s = stamp(i, round), k = h / STAMP;
+      g.save();
+      g.translate(x, y);
+      g.rotate(r);
+      g.scale(k, -k);
+      g.drawImage(s.c, -s.W / 2, -s.H / 2, s.W, s.H);
+      g.restore();
+      x += round ? h * 0.95 : s.w * k * 0.78;
     }
+}
+/* Aufkleber auf Vorrat: jede Marke wird einmal gezeichnet und dann nur noch gestempelt. Hunderte Schriftzüge einzeln
+   zu setzen hielt das Bild eine Sekunde lang an. */
+const STAMP = 0.2, stamps = new Map();
+function stamp(i, round) {
+  const key = i + (round ? "r" : "");
+  if (stamps.has(key)) return stamps.get(key);
+  const c = document.createElement("canvas"), g = c.getContext("2d"), h = STAMP, w = round ? h * 1.04 : widthOf(g, i, h), W = w * 1.12 + 0.04, H = h * 1.15;
+  c.width = Math.ceil(W * PX);
+  c.height = Math.ceil(H * PX);
+  g.setTransform(PX, 0, 0, -PX, c.width / 2, c.height / 2);
+  if (round) seal(g, i, 0, 0, h * 0.52);
+  else {
+    // Ohne Grund geht eine Marke im Gewühl unter
+    if (BRANDS[i][3] === "plain") poly(g, "#15120f", [-w * 0.55, -h * 0.5], [w * 0.55, -h * 0.5], [w * 0.55, h * 0.5], [-w * 0.55, h * 0.5]);
+    brand(g, i, 0, 0, h);
+  }
+  const e = { c, w, W, H };
+  // Erst merken, wenn die Schriften wirklich da sind
+  if (document.fonts?.status !== "loading") stamps.set(key, e);
+  return e;
 }
 
 /* ---------- Designs ---------- */
@@ -593,12 +612,18 @@ export function livery(l, info, size = SIZE) {
     live.set(key, (e = { t, key, n: 0 }));
   }
   e.n++;
+  // Zuletzt gebrauchte stehen hinten
+  live.delete(key);
+  live.set(key, e);
   return e;
 }
+/* Abgelegte Designs bleiben kurz liegen: beim Durchsehen muss nichts doppelt gezeichnet werden. Nur die ältesten gehen. */
+const SPARE = 3;
 export function dropLivery(e) {
-  if (!e || --e.n > 0) return;
-  live.delete(e.key);
-  e.t.dispose();
+  if (!e) return;
+  e.n--;
+  const idle = [...live.values()].filter((x) => x.n <= 0);
+  for (const x of idle.slice(0, Math.max(0, idle.length - SPARE))) live.delete(x.key), x.t.dispose(), (x.t.image.width = x.t.image.height = 0);
 }
 
 function paint(g, l, info, k) {

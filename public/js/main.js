@@ -623,6 +623,7 @@ async function change(p) {
 }
 /* Aussehen ändern. Die Lobby erfährt es gebündelt, damit ein gezogener Regler nicht hundertmal sendet. */
 function look(p) {
+  if (stage().car) stage().car.foilPx = 0;
   if (p.car) who ? (save.guests[who - 1] = p.car) : (save.car = p.car);
   else {
     const car = carNow(), l = { ...lookOf(car), ...p }, d = defaultLook(car), o = {};
@@ -874,8 +875,10 @@ const peek = (b) => {
       if (pre.dataset.shot) stage().aim(pre.dataset.shot);
       if (tab === "licht") stage().li = l.strobe ? stage().li | LIGHT.strobe : stage().li & ~LIGHT.strobe;
     }
+    // Beim Durchsehen reicht die halbe Schärfe, das volle Design kommt beim Auswählen
+    if (stage().car) stage().car.foilPx = pre?.dataset.k === "liv" && pre.getAttribute("aria-checked") !== "true" ? 1024 : 0;
     stage().setLook(l);
-  }, pre ? 110 : 60);
+  }, pre ? (pre.dataset.k === "liv" ? 170 : 110) : 60);
 };
 ui.addEventListener("pointerover", (e) => e.pointerType === "mouse" && tuned() && peek(e.target.closest("[data-pre]")));
 $("#panel").addEventListener("pointerleave", () => peek(null));

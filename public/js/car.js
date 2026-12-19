@@ -730,7 +730,7 @@ export class Car {
   /* Design auflegen. Das eigene Auto scharf, fremde mit einem Viertel der Bildpunkte */
   dress(l) {
     const was = this.foil;
-    this.foil = l.liv ? livery(l, this.model.info, this.own && this.q > 0 ? 2048 : 1024) : null;
+    this.foil = l.liv ? livery(l, this.model.info, this.foilPx || (this.own && this.q > 0 ? 2048 : 1024)) : null;
     dropLivery(was);
     this.wrap.uLiv.value = this.foil ? this.foil.t : blank();
   }

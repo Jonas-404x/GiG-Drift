@@ -1,13 +1,13 @@
 /* Fertige Vorschaubilder bleiben auf dem Gerät (IndexedDB), damit die Garage beim nächsten Mal sofort Bilder zeigt.
    Der Schlüssel enthält das Aussehen des Autos und den Stand der Modelle: passt er nicht mehr, entsteht ein neues Bild. */
-const MAX = 400;
+const MAX = 900;
 const hash = (s) => {
   let a = 5381, b = 52711;
   for (let i = 0; i < s.length; i++) (a = (a * 33) ^ s.charCodeAt(i)), (b = (b * 31) ^ s.charCodeAt(i));
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 };
-// 2 = Stand der Aufnahme selbst: hochzählen, wenn sich Blickwinkel oder Licht ändern
-const STAMP = "2" + hash(JSON.stringify(window.GiGDriftFiles || {}));
+// 3 = Stand der Aufnahme selbst: hochzählen, wenn sich Blickwinkel oder Licht ändern
+const STAMP = "3" + hash(JSON.stringify(window.GiGDriftFiles || {}));
 let db;
 const open = () => (db ??= new Promise((ok, no) => {
   const r = indexedDB.open("gig-drift-pics", 1);

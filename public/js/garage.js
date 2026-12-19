@@ -4,6 +4,7 @@ import { canvasTex, makeEnv } from "./world.js";
 import { Backdrop } from "./backdrop.js";
 import { Car, loadCar, loadHandy, loadKit, loadPiece, defaultLook, EYES, hasStrobe, BAY_FLASH } from "./car.js";
 import { recall, keep } from "./pics.js";
+import { steerWheel } from "./steer.js";
 
 const { LIGHT } = window.GiGDriftTune;
 
@@ -70,6 +71,14 @@ export const SHOTS = {
   effect: { yaw: 2.5, pitch: 0.12, dist: 7, x: 0, y: 0.6, z: -0.6 },
   light: { yaw: 0.5, pitch: 0.1, dist: 6, x: 0, y: 0.5, z: 0.8 },
   plate: { yaw: 2.98, pitch: 0.1, dist: 2.7, x: 0, y: 0.45, z: -2.1 },
+};
+/* Nahaufnahmen für die Vorschaubilder. wheel = Mitte liegt auf dem Vorderrad */
+const CLOSE = {
+  tint: { yaw: 1.2, pitch: 0.16, dist: 3.9, x: 0, y: 1.02, z: -0.3 },
+  tail: { yaw: 2.6, pitch: 0.1, dist: 3.4, x: 0.25, y: 0.62, z: -1.9 },
+  tyre: { yaw: 1.3, pitch: 0.05, dist: 2.2, x: 0.7, y: 0.31, z: 0, wheel: true },
+  hood: { ...SHOTS.hood, dist: 4.6 }, trunk: { ...SHOTS.trunk, dist: 4.6 }, plate: { ...SHOTS.plate, dist: 2.5 }, stance: { ...SHOTS.stance, yaw: 1.05, dist: 7.6, x: 0, y: 0.55, z: 0 },
+  wing: { ...SHOTS.wing, dist: 4.4 }, front: { ...SHOTS.front, dist: 4.2 }, side: { ...SHOTS.side, dist: 5 }, roof: { ...SHOTS.roof, dist: 4.8 }, rear: { ...SHOTS.rear, dist: 4.6 }, canards: { ...SHOTS.canards, dist: 4 }, louver: { ...SHOTS.louver, dist: 5.4 },
 };
 const NEAR = 2.3, FAR = 10, { clamp } = THREE.MathUtils, FOV = 34;
 
@@ -233,7 +242,7 @@ export class Garage {
     const car = this.car, late = () => this.dead || this.want !== want;
     if (!car || late()) return;
     // Alle fehlenden Modelle zugleich holen, gezeichnet wird in der Reihenfolge, in der sie ankommen
-    await Promise.all(want.map(async ([key, kind, id], i) => {
+    await Promise.all(want.map(async ([key, kind, id, shot], i) => {
       if (has[i]) return;
       try {
         if (kind === "car") {
@@ -241,6 +250,12 @@ export class Garage {
           if (!late()) this.todo.push({ key, kind, id, P: m, done });
           return;
         }
+        if (kind === "view") {
+          await loadKit(id, !!car.model.low).catch(() => {});
+          if (!late() && this.car === car) this.todo.push({ key, kind, id, shot, P: car.model, car, done });
+          return;
+        }
+        if (kind === "steer") return void this.todo.push({ key, kind, id, P: car.model, car, done });
         const P = kind === "wheel" ? (id === "orig" || id === car.model.id ? { parts: car.wheels[0].own } : await loadPiece(kind, id, !!car.model.low)) : await loadPiece("part", car.model.id, false);
         if (!late() && this.car === car) this.todo.push({ key, kind, id, P, car, done });
       } catch { /* ohne Bild bleibt der Name */ }
@@ -271,10 +286,23 @@ export class Garage {
     if (this.swap) this.swap(), (this.swap = null);
     if (this.todo.length && this.t >= (this.nextSnap || 0)) this.snap(), (this.nextSnap = this.t + 0.075);
   }
+  /* Ein Auto nur für Aufnahmen: es wird für jedes Bild umgezogen statt jedes Mal neu gebaut */
+  extra(model, look) {
+    const l = { ...look, glow: "", strobe: "" };
+    if (this.double?.model !== model) {
+      this.double?.dispose();
+      const c = (this.double = new Car(model, { ...l, liv: "" }, 1, undefined, null, false));
+      c.foilPx = 512;
+      c.contact.visible = c.beam.visible = false;
+      if (model.low === "far") c.body.traverse((m) => m.userData.role === "glass" && (m.material = c.mats.dark ??= new THREE.MeshStandardMaterial({ color: 0x0b0e10, roughness: 0.12 })));
+    }
+    this.double.setLook(l);
+    return this.double;
+  }
   snap() {
     const t = this.todo.shift();
     if (!t || (t.car && t.car !== this.car)) return;
-    const whole = t.kind === "car", W = whole ? 384 : 192, H = whole ? 216 : 132, r = this.gfx.renderer, pr = r.getPixelRatio(), sharp = 2;
+    const whole = t.kind === "car", view = t.kind === "view", W = whole ? 384 : 264, H = whole ? 216 : 182, r = this.gfx.renderer, pr = r.getPixelRatio(), sharp = 2;
     if (!this.studio) {
       const s = (this.studio = new THREE.Scene()), l = new THREE.DirectionalLight(0xfff2e2, 2.6), b = new THREE.DirectionalLight(0xff8a5a, 1.6);
       s.environment = this.env;
@@ -284,26 +312,41 @@ export class Garage {
       s.add(l, b);
       this.lens = new THREE.PerspectiveCamera(26, W / H, 0.05, 60);
     }
-    let g, one, box;
-    if (whole) {
-      // Ganzes Auto mit allem, was daran eingestellt ist
-      one = new Car(t.P, { ...t.id, glow: "" }, 1, undefined, null, false);
-      one.contact.visible = one.beam.visible = false;
-      one.turn?.(0.32);
-      one.lamps(0, 0, 1);
-      if (t.P.low === "far") one.body.traverse((m) => m.userData.role === "glass" && (m.material = one.mats.dark ??= new THREE.MeshStandardMaterial({ color: 0x0b0e10, roughness: 0.12 })));
-      g = one.group;
-      g.updateMatrixWorld(true);
-      box = new THREE.Box3();
-      for (const o of [one.body, ...one.wheels.map((w) => w.hub)]) box.expandByObject(o);
-    } else if (t.kind === "wheel") this.car.add((g = new THREE.Group()), t.P.parts);
-    else g = this.car.part(t.id, t.P);
-    if (!g.children.length) return;
+    let g, box;
     this.lens.aspect = W / H;
     this.lens.updateProjectionMatrix();
-    const back = /^(wing|diffuser|exhaust|louver)/.test(t.id);
-    const dir = (whole ? new THREE.Vector3(1, 0.3, 0.86) : t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1)).normalize();
-    this.frameBox(box || new THREE.Box3().setFromObject(g), dir, whole ? 1.08 : 0.9);
+    const place = (dir, b, margin) => this.frameBox(b, dir.normalize(), margin);
+    if (whole || view) {
+      const one = this.extra(t.P, t.id);
+      one.turn(view && CLOSE[t.shot].wheel ? 0 : 0.32);
+      one.dt = 1;
+      one.lamps(0, 0, 1);
+      g = one.group;
+      g.updateMatrixWorld(true);
+      if (view) {
+        const S = CLOSE[t.shot] || CLOSE.front, c = Math.cos(S.pitch), at = new THREE.Vector3(S.x, S.y, S.wheel ? t.P.info.wheels.f.z : S.z);
+        this.lens.position.set(Math.sin(S.yaw) * c, Math.sin(S.pitch), Math.cos(S.yaw) * c).multiplyScalar(S.dist).add(at);
+        this.lens.lookAt(at);
+      } else {
+        box = new THREE.Box3();
+        for (const o of [one.body, ...one.wheels.map((w) => w.hub)]) box.expandByObject(o);
+        place(new THREE.Vector3(1, 0.3, 0.86), box, 1.08);
+      }
+    } else if (t.kind === "steer") {
+      g = new THREE.Group();
+      if (t.id.steer) g.add(steerWheel(t.id.steer, t.id.steerC, this.car.wheelAxis));
+      else this.car.add(g, t.P.parts.steer);
+      if (!g.children.length) return;
+      const a = this.car.wheelAxis.clone();
+      if (a.z > 0) a.negate();
+      place(a.add(new THREE.Vector3(0.28, 0.12, 0)), new THREE.Box3().setFromObject(g), 0.9);
+    } else {
+      if (t.kind === "wheel") this.car.add((g = new THREE.Group()), t.P.parts);
+      else g = this.car.part(t.id, t.P);
+      if (!g.children.length) return;
+      const back = /^(wing|diffuser|exhaust|louver)/.test(t.id);
+      place(t.kind === "wheel" ? new THREE.Vector3(1, 0.12, 0.42) : /^side/.test(t.id) ? new THREE.Vector3(1, 0.3, 0.5) : new THREE.Vector3(0.62, 0.36, back ? -1 : 1), new THREE.Box3().setFromObject(g), t.kind === "wheel" ? 0.9 : 1.06);
+    }
     this.studio.add(g);
     // Doppelt so groß gezeichnet und beim Kopieren verkleinert: saubere Kanten auch ohne Kantenglättung
     const G = r.domElement, k = Math.min(sharp, G.width / W, G.height / H), w = (W * k) / pr, h = (H * k) / pr, tone = r.toneMappingExposure;
@@ -312,7 +355,8 @@ export class Garage {
     r.setScissorTest(true);
     r.setViewport(0, 0, w, h);
     r.setScissor(0, 0, w, h);
-    r.setClearColor(0x2b1a15, 1);
+    r.setClearColor(t.kind === "steer" ? 0x6a4c40 : 0x2b1a15, 1);
+    this.studio.environmentIntensity = t.kind === "steer" || t.shot === "tint" ? 2 : 0.9;
     r.clear();
     r.render(this.studio, this.lens);
     r.setScissorTest(false);
@@ -325,9 +369,9 @@ export class Garage {
     x.imageSmoothingQuality = "high";
     x.drawImage(G, 0, G.height - Math.floor(H * k), Math.floor(W * k), Math.floor(H * k), 0, 0, W, H);
     this.studio.remove(g);
-    one?.dispose();
+    if (t.kind === "steer" && t.id.steer) g.traverse((o) => (o.geometry?.dispose(), o.material?.dispose()));
     const url = c.toDataURL("image/webp", 0.86);
-    if (this.pics.size > 160) this.pics.clear();
+    if (this.pics.size > 400) this.pics.clear();
     this.pics.set(t.key, url);
     keep(t.key, url).catch(() => {});
     t.done(t.key, url);
@@ -521,6 +565,7 @@ export class Garage {
     this.dead = true;
     this.ac.abort();
     this.car?.dispose();
+    this.double?.dispose();
     this.key.shadow.dispose();
     this.scene.traverse(o => { if (!o.isMesh) return; o.geometry?.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.map?.dispose(); m.roughnessMap?.dispose(); m.dispose(); } });
     this.env.dispose();
