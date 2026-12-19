@@ -307,14 +307,14 @@ const beamTex = () => (beamTex.t ??= canvasTex(192, 352, (g, w, h) => {
         a += Math.exp(-u * u) / (1 + d * 0.11);
       }
       a *= near * near * smooth(far) * smooth(clamp((BEAM_W / 2 - Math.abs(X)) / 1.6, 0, 1));
-      img.data.set([214, 226, 255, Math.min(255, a * 190)], i);
+      img.data.set([214, 226, 255, Math.min(255, a * 125)], i);
     }
   g.putImageData(img, 0, 0);
 }));
 /* Ein Punktstrahler wird direkt vor der Lampe unendlich hell und brennt einen weißen Fleck in jede nahe Wand.
-   Ein Scheinwerfer ist eine Fläche: unter 3,5 m nimmt seine Helligkeit nicht weiter zu. Erkannt am eigenen Abfall. */
+   Ein Scheinwerfer ist eine Fläche: unter 7 m nimmt seine Helligkeit nicht weiter zu. Erkannt am eigenen Abfall. */
 const HEADLIGHT = 1.2505;
-THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace("pow( lightDistance, decayExponent )", `pow( abs( decayExponent - ${HEADLIGHT} ) < .0002 ? max( lightDistance, 3.5 ) : lightDistance, decayExponent )`);
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace("pow( lightDistance, decayExponent )", `pow( abs( decayExponent - ${HEADLIGHT} ) < .0002 ? max( lightDistance, 7.0 ) : lightDistance, decayExponent )`);
 const smooth = (t) => t * t * (3 - 2 * t);
 // Öffnungswinkel: Türen schwenken vorn angeschlagen nach außen, Klappen um die Querachse
 const SWING = { door_l: ["y", -1.12], door_r: ["y", 1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
