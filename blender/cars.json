@@ -122,6 +122,20 @@
   "steerParts": "^SteeringWheel_",
   "splitParts": {
    "LicensePlate": "plate"
+  },
+  "pop": {
+   "parts": "^Headlights_",
+   "box": [
+    1.85,
+    2.2,
+    0.55,
+    0.95
+   ],
+   "pivot": [
+    1.887,
+    0.774
+   ],
+   "shut": 61
   }
  },
  "rx7": {
@@ -173,7 +187,29 @@
     "chrome"
    ]
   ],
-  "steerParts": "^Torus_Pure"
+  "steerParts": "^Torus_Pure",
+  "pop": {
+   "parts": "Plane\\.003_Car",
+   "box": [
+    1.6,
+    2.0,
+    0.6,
+    0.76
+   ],
+   "pivot": [
+    1.645,
+    0.742
+   ],
+   "open": 33,
+   "lamp": [
+    1.8,
+    1.985,
+    0.515,
+    0.765,
+    0.66,
+    0.797
+   ]
+  }
  },
  "r34": {
   "front": -1,
@@ -492,7 +528,22 @@
     ]
    ]
   },
-  "steerParts": "^steeringwheel_"
+  "steerParts": "^steeringwheel_",
+  "pop": {
+   "parts": "^misc_a_",
+   "box": [
+    1.74,
+    2.04,
+    0.4,
+    0.65
+   ],
+   "pivot": [
+    1.762,
+    0.585
+   ],
+   "shut": 30
+  },
+  "swapWheel": "wheel_f"
  },
  "s15": {
   "front": 1,

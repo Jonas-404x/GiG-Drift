@@ -167,6 +167,9 @@ def place(n, b):
         if re.search(p, n):
             # Einzeln austauschbare oder bewegliche Teile; Würfel am Spiegel je einer
             return (t + ("_a" if b[2] + b[3] < 0 else "_b")) if t == "dice" else t
+    q = cfg.get("pop")
+    if q and re.search(q["parts"], n) and inside(b, q["box"]) and min(abs(b[2]), abs(b[3])) > 0.3 and b[2] * b[3] > 0:
+        return "pop_l" if b[2] > 0 else "pop_r"
     mf, ml, mz = (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2
     if wheelR and wheelR.search(n) and abs(ml) > WY - 0.28:
         front = mf > 0
@@ -240,8 +243,62 @@ for o in objs:
         n = bpy.data.objects.new(at, c)
         sc.collection.objects.link(n)
         nodes.setdefault(at, []).append(n)
+def pop_lamp(q):
+    """Lampe unter einem geschlossenen Klappdeckel bauen: Gehäuse, Spiegel, zwei Leuchten, Glas. Gezeichnet im offenen
+    Zustand (vorn, seitlich, hoch), danach um den Drehpunkt in die geschlossene Lage gedreht."""
+    f0, f1, l0, l1, z0, z1 = q["lamp"]
+    shut = Matrix.Translation((0, -q["pivot"][0], q["pivot"][1])) @ Matrix.Rotation(math.radians(q["open"]), 4, "X") @ Matrix.Translation((0, q["pivot"][0], -q["pivot"][1]))
+    mats = {r: made.get(r) or made.setdefault(r, bpy.data.materials.new(r)) for r in ("interior", "chrome", "lens", "k_poplamp")}
+    b = mats["k_poplamp"].node_tree or (setattr(mats["k_poplamp"], "use_nodes", True) or mats["k_poplamp"].node_tree)
+    b.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.82, 0.85, 0.88, 1)
+    b.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.15
+    def plate(w, h, r, f, l, z, n=6):
+        """Abgerundetes Rechteck als Punktkette"""
+        o_ = []
+        for cx, cz, a in ((1, 1, 0), (-1, 1, 1), (-1, -1, 2), (1, -1, 3)):
+            for i in range(n + 1):
+                t = (a + i / n) * math.pi / 2
+                o_.append((l + cx * (w / 2 - r) + math.cos(t) * r, -f, z + cz * (h / 2 - r) + math.sin(t) * r))
+        return o_
+    for sd in (1, -1):
+        jobs = []
+        lm, zm, w, h = (l0 + l1) / 2, (z0 + z1) / 2, l1 - l0, z1 - z0
+        jobs.append(("interior", [plate(w, h, 0.02, f0, lm, zm), plate(w, h, 0.02, f1, lm, zm), plate(w - 0.022, h - 0.022, 0.014, f1, lm, zm), plate(w - 0.026, h - 0.026, 0.014, f1 - 0.02, lm, zm)], True, False))
+        jobs.append(("chrome", [plate(w - 0.026, h - 0.026, 0.014, f1 - 0.02, lm, zm), plate(w - 0.034, h - 0.034, 0.012, f1 - 0.045, lm, zm)], False, True))
+        for k, rr in ((0.245, 0.4), (-0.245, 0.4)):
+            d_ = (h - 0.034) * 0.98
+            jobs.append(("k_poplamp", [plate(d_, d_, d_ / 2 - 1e-4, f1 - 0.030, lm + k * w, zm), plate(d_ * 0.7, d_ * 0.7, d_ * 0.35 - 1e-4, f1 - 0.018, lm + k * w, zm), plate(d_ * 0.3, d_ * 0.3, d_ * 0.15 - 1e-4, f1 - 0.013, lm + k * w, zm)], False, True))
+        jobs.append(("lens", [plate(w - 0.023, h - 0.023, 0.014, f1 - 0.006, lm, zm), plate((w - 0.023) * 0.5, (h - 0.023) * 0.5, 0.01, f1 + 0.004, lm, zm)], False, True))
+        for r, rings, back, front in jobs:
+            bm = bmesh.new()
+            R = [[bm.verts.new((x * sd, y, z)) for x, y, z in ring] for ring in rings]
+            for a, c in zip(R, R[1:]):
+                for i in range(len(a)):
+                    bm.faces.new((a[i], a[(i + 1) % len(a)], c[(i + 1) % len(a)], c[i]))
+            if back:
+                bm.faces.new(R[0])
+            if front:
+                bm.faces.new(R[-1])
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            # Offene Schalen: Außenseite zeigt nach vorn
+            if front and sum(f.normal.y * f.calc_area() for f in bm.faces) > 0:
+                bmesh.ops.reverse_faces(bm, faces=bm.faces)
+            me = bpy.data.meshes.new(r)
+            bm.to_mesh(me)
+            bm.free()
+            me.transform(shut)
+            me.materials.append(mats[r])
+            n = bpy.data.objects.new("poplamp", me)
+            sc.collection.objects.link(n)
+            bpy.ops.object.select_all(action="DESELECT")
+            n.select_set(True)
+            bpy.context.view_layer.objects.active = n
+            bpy.ops.object.shade_smooth_by_angle(angle=math.radians(38))
+            nodes["pop_l" if sd > 0 else "pop_r"].append(n)
 for o in objs:
     bpy.data.objects.remove(o, do_unlink=True)
+if cfg.get("pop", {}).get("lamp"):
+    pop_lamp(cfg["pop"])
 for o in [o for o in sc.objects if o.type != "MESH"]:
     bpy.data.objects.remove(o, do_unlink=True)
 
@@ -321,6 +378,16 @@ for at, o in final.items():
         p = w["p"]
         if at.startswith("wheel"):
             o.data.transform(Matrix.Translation(p) @ w["turn"] @ Matrix.Translation(-p))
+            # Manche Modelle liefern den Reifen mit nach innen gedrehten Flächen: im Spiel wäre er unsichtbar
+            tyre = [q for q in o.data.polygons if o.data.materials[q.material_index].name == "tyre"]
+            if sum(q.area * (q.normal.y * (q.center.y - p.y) + q.normal.z * (q.center.z - p.z)) for q in tyre) < 0:
+                print("REIFEN", cid, at, "umgedreht")
+                bm = bmesh.new()
+                bm.from_mesh(o.data)
+                bm.faces.ensure_lookup_table()
+                bmesh.ops.reverse_faces(bm, faces=[bm.faces[q.index] for q in tyre])
+                bm.to_mesh(o.data)
+                bm.free()
             # Höhe der Nabe, bei der das schräge Rad den Boden berührt
             c = abs(w["camber"])
             info["wheels"][at[-1]] = {"x": round(p.x * s, 4), "z": round(-p.y * s, 4), "r": round(w["r"] * s, 4), "w": round(w["w"] * s, 4), "camber": round(w["camber"], 4),
@@ -339,6 +406,10 @@ for at, o in final.items():
         p = Vector((0, -cfg["hoodHinge"][0], cfg["hoodHinge"][1]))
     elif at == "trunk":
         p = Vector((0, -cfg["trunkHinge"][0], cfg["trunkHinge"][1]))
+    elif at.startswith("pop"):
+        p = Vector((0, -cfg["pop"]["pivot"][0], cfg["pop"]["pivot"][1]))
+        # Winkel in Grad: shut = so weit senken, open = so weit heben (je nachdem, wie das Modell geliefert wird)
+        info["pop"] = {k: cfg["pop"][k] for k in ("shut", "open") if k in cfg["pop"]}
     elif at.startswith("dice"):
         b = bb(o)
         p = Vector(((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2))
@@ -398,7 +469,7 @@ def export(name, q, only=None):
                               export_draco_position_quantization=q, export_draco_normal_quantization=10, export_draco_texcoord_quantization=12)
 export(cid + ".glb", 15)
 # Ein Rad einzeln, damit jede Felge auf jedes Auto passt
-rad = final.get("wheel_r") or final["wheel_f"]
+rad = final.get(cfg.get("swapWheel", "wheel_r")) or final["wheel_f"]
 os.makedirs(os.path.join(out, "wheels"), exist_ok=True)
 export("wheels/" + cid + ".glb", 14, [rad])
 if kit:
@@ -469,8 +540,10 @@ disks = [o for at, o in final.items() if at[:5] in ("wheel", "brake")]
 for o in shell + disks:
     o.data = o.data.copy()
 T = solid(shell)
-for o in shell:
-    cull(o, T, True)
+for at, o in final.items():
+    # Klappscheinwerfer bewegen sich: dort darf nichts als verdeckt gelten
+    if o in shell and not at.startswith("pop"):
+        cull(o, T, True)
 for o in disks:
     cull(o, solid([o]), False)
 # Kleinkram (Motor, Sitze, Gitter) wird bei Bedarf gröber. Blech nur, wenn es weit feiner ist, als man je sieht.
@@ -510,7 +583,7 @@ for at, l in bits.items():
         bpy.ops.object.join()
     final[at] = bpy.context.view_layer.objects.active
     final[at].name = at
-rad = final.get("wheel_r") or final["wheel_f"]
+rad = final.get(cfg.get("swapWheel", "wheel_r")) or final["wheel_f"]
 print("LEICHT", cid, "voll", full, "sichtbar", seen_, "fertig", count([o for at, o in final.items() if not at.startswith("kit_")]))
 for img in bpy.data.images:
     if max(img.size) > 512 and img.size[0]:
@@ -525,8 +598,9 @@ print("OK", cid, info["tris"], json.dumps(info["wheels"]), sorted(final), "Mater
 bpy.context.view_layer.update()
 shell = [o for at, o in final.items() if at[:5] not in ("wheel", "brake") and not at.startswith("kit_")]
 T = solid(shell, True)
-for o in shell:
-    cull(o, T, False)
+for at, o in final.items():
+    if o in shell and not at.startswith("pop"):
+        cull(o, T, False)
 bits = {at: split(o) for at, o in final.items() if not at.startswith("kit_")}
 for at, l in bits.items():
     goal, n = {"whe": 2200, "bra": 150}.get(at[:3], 0), count(l)

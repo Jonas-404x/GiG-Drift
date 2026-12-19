@@ -5,7 +5,10 @@
   else root.GiGDriftTune = factory();
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
-  const WHEELS = ["orig", "s15", "sx180", "ae86", "rx7", "r34", "m3", "lp770"];
+  // Felgen: erst die der Autos, dann die Zubehörfelgen
+  const CARS = ["s15", "sx180", "ae86", "rx7", "r34", "m3", "lp770"];
+  const RIMS = [["sechs", "Sechsspeiche"], ["tief5", "Fünfstern tief"], ["gitter", "Kreuzspeiche"], ["netz", "Netz tief"], ["stern", "Achtstern"], ["fuenf", "Fünfstern"], ["renn7", "Siebenloch"], ["zehn", "Zehnspeiche"], ["zwanzig", "Zwölfspeiche"], ["retro4", "Vierstern"]];
+  const WHEELS = ["orig", ...CARS, ...RIMS.map((e) => e[0])];
   /* Anbauteile je Auto: Feld -> [Name, [[Wert, Name], …]], der erste Wert ist immer „nichts verändert“ */
   const PARTS = {
     s15: {
@@ -97,5 +100,5 @@
   }
   /* Schalter am Auto als Bits: Abblendlicht, Fernlicht, Blinker links und rechts, Blitzer, Unterboden aus, Hupe */
   const LIGHT = { head: 1, high: 2, left: 4, right: 8, strobe: 16, dark: 32, horn: 64 };
-  return { WHEELS, PARTS, FINISH, COATS, STROBE, strobeOf, GLOWP, GLOWZ, PATTERN, PLATES, AREAS, KANA, HAS_PLATE, RANGE, BASE, LIGHT, clean };
+  return { CARS, RIMS, WHEELS, PARTS, FINISH, COATS, STROBE, strobeOf, GLOWP, GLOWZ, PATTERN, PLATES, AREAS, KANA, HAS_PLATE, RANGE, BASE, LIGHT, clean };
 });

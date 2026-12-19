@@ -34,7 +34,9 @@ export const factsOf = (id) => {
   const F = P.facts(id);
   return `${F.ps} PS · ${F.kg.toLocaleString("de-DE")} kg · ${F.rpm.toLocaleString("de-DE")} U/min${F.drive === "Allrad" ? " · Allrad" : ""}`;
 };
-const rims = (l) => ["orig", ...T.WHEELS.filter((w) => w !== "orig" && w !== l.car)];
+/* Zubehörfelgen zuerst, danach die Serienfelgen der anderen Autos */
+const rims = (l) => ["orig", ...T.RIMS.map((e) => e[0]), ...T.CARS.filter((w) => w !== l.car)];
+const rimName = (l, w) => (w === "orig" ? P.CARS[l.car].rims + " (Serie)" : nameOf(T.RIMS, w) || P.CARS[w].rims);
 
 /* own = Sturz im Modell: [vorne, hinten] in Grad */
 export function tuning(l, tab, own, open, lock = () => "") {
@@ -42,7 +44,7 @@ export function tuning(l, tab, own, open, lock = () => "") {
   if (tab === "lack") return colors(l, "Farbe", "paint", PAINTS) + `<h2>Lackart</h2><div class="tiles coats" role="radiogroup" aria-label="Lackart">${T.COATS.map(([v, n]) => `<button class="tile" role="radio" aria-checked="${l.coat === v}" data-act="look" data-k="coat" data-v="${v}"${lock(v) ? "" : " data-pre"}><span class="coat ${v || "gloss"}" style="--c:${l.paint}"></span><b>${n}</b>${lock(v) ? `<small>${lock(v)}</small>` : ""}</button>`).join("")}</div>`;
   if (tab === "felgen") {
     const list = rims(l);
-    return `<div class="tiles" role="radiogroup" aria-label="Felgen">${list.map((w) => tile(l, "wheel", w, P.CARS[w === "orig" ? l.car : w].rims + (w === "orig" ? " (Serie)" : ""), wheelKey(l, w), "rim")).join("")}</div>${colors(l, "Farbe", "rim", RIMS)}`;
+    return `<div class="tiles" role="radiogroup" aria-label="Felgen">${list.map((w) => tile(l, "wheel", w, rimName(l, w), wheelKey(l, w), "rim")).join("")}</div>${colors(l, "Farbe", "rim", RIMS)}`;
   }
   if (tab === "fahrwerk") {
     const R = T.RANGE, f = l.camF ?? own[0], r = l.camR ?? own[1];
