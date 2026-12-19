@@ -1,3 +1,6 @@
+import * as THREE from "three";
+import { drawMini, far } from "./map.js";
+const V = new THREE.Vector3();
 /* Anzeige je Ansicht: Punkte, bester Drift, laufender Drift mit Winkel, Tacho mit Nitro, Karte. */
 export const num = (v) => Math.round(v).toLocaleString("de-DE");
 const RANK = [[15000, "神", "Göttlich"], [7000, "凄", "Wahnsinn"], [3000, "強", "Stark"], [1000, "良", "Sauber"]];
@@ -25,12 +28,12 @@ export function trackPath(T, w, h, pad = 8) {
 }
 
 export class Hud {
-  constructor(root, session, id, { small = false, name = "", best = 0, help = "", opt = {} } = {}) {
-    Object.assign(this, { session, id, small, best, help });
+  constructor(root, session, id, { small = false, name = "", best = 0, help = "", opt = {}, chart, guide, onmap } = {}) {
+    Object.assign(this, { session, id, small, best, help, chart, guide });
     this.el = document.createElement("div");
     this.el.innerHTML = `
       <div class="h-tl"><div class="h-who"></div><b class="h-score" data-k="score"></b><div class="h-best" data-k="best"></div></div>
-      <div class="h-tr"><canvas class="h-map"></canvas></div>
+      <button class="h-map" aria-label="Karte öffnen" tabindex="-1"><canvas></canvas><span></span></button>
       <div class="h-drift"><div class="h-chain"><span data-k="chain"></span><b data-k="mult"></b></div><div class="h-rank"><span data-k="angle"></span><span data-k="rank"></span></div></div>
       <div class="h-bank" aria-live="polite"></div>
       <div class="h-count"></div><div class="h-note" role="status"></div>
@@ -41,7 +44,9 @@ export class Hud {
     q(".h-who").textContent = name;
     this.setOpt(opt.hud);
     this.tacho = q(".h-tacho canvas");
-    this.map = q(".h-map");
+    this.map = q(".h-map canvas");
+    this.wayEl = q(".h-map span");
+    q(".h-map").addEventListener("click", () => onmap?.());
     this.drift = q(".h-drift");
     this.bank = q(".h-bank");
     this.count = q(".h-count");
@@ -50,8 +55,9 @@ export class Hud {
     this.t = 1;
   }
   setOpt(opt) {
-    const O = { size: 1, map: true, tacho: true, score: true, mph: false, ...opt };
+    const O = { size: 1, map: true, mates: true, tacho: true, score: true, mph: false, ...opt };
     this.mph = O.mph;
+    this.showMates = O.mates;
     this.el.className = "hud" + (this.small ? " small" : "") + ["map", "tacho", "score"].filter((k) => !O[k]).map((k) => " no-" + k).join("");
     this.el.style.setProperty("--k", O.size);
     this.el.querySelector(".h-unit").textContent = O.mph ? "mph" : "km/h";
@@ -66,7 +72,7 @@ export class Hud {
     clearTimeout(this.nt);
     this.nt = setTimeout(() => n.classList.remove("on"), ms);
   }
-  update(dt, s, players) {
+  update(dt, s, players, camera, clear) {
     const S = this.session, now = S.now(), p = S.info(this.id), seen = this.seen;
     if (!p) return;
     this.set("score", num(p.score));
@@ -106,10 +112,11 @@ export class Hud {
     this.set("speed", Math.round(s.speed * (this.mph ? 2.237 : 3.6)));
     this.set("gear", s.vx * Math.sin(s.heading) + s.vz * Math.cos(s.heading) < -0.5 ? "R" : s.gear);
     this.drawTacho(s);
-    if ((this.t += dt) > 0.05 && this.map.clientWidth) {
+    if ((this.t += dt) > 0.03 && this.map.clientWidth) {
       this.t = 0;
-      this.drawMap(players);
+      this.drawMap(players, s);
     }
+    if (camera) this.drawMates(players, s, camera, clear);
   }
   flash(text, cls) {
     const b = this.bank;
@@ -171,35 +178,53 @@ export class Hud {
     ni(1, "rgba(246,234,217,.16)");
     if (s.nitro > 0.01) ni(s.nitro, s.boosting > 0.2 ? "#ffd9a0" : "#ff9a3d");
   }
-  drawMap(players) {
-    const c = this.map, T = this.session.track, g = this.fit(c);
-    if (!this.mapBase || c.fresh) {
-      c.fresh = false;
-      this.to = fitTrack(T, c.width, c.height, c.width * 0.07);
-      this.mapBase = new Path2D(trackPath(T, c.width, c.height, c.width * 0.07));
-    }
-    g.clearRect(0, 0, c.width, c.height);
-    g.lineJoin = "round";
-    const coast=T.lot?.city;
-    g.lineWidth = c.width * (coast ? .018 : .05);
-    g.strokeStyle = "rgba(15,9,8,.6)";
-    g.stroke(this.mapBase);
-    g.lineWidth = c.width * (coast ? .008 : .022);
-    g.strokeStyle = "#f6ead9";
-    g.stroke(this.mapBase);
-    const dot = (p, r, col) => {
-      g.beginPath();
-      g.arc(...this.to(p), r * c.width, 0, 7);
-      g.fillStyle = col;
-      g.fill();
-      g.lineWidth = c.width * 0.012;
-      g.strokeStyle = "rgba(15,9,8,.85)";
-      g.stroke();
-    };
-    if(coast) for(const zone of coast.lots) dot(zone,.013,"#ffc24d");
-    for (const e of players) if (e.id !== this.id) dot(e.s, coast ? .022 : .03, e.look.paint);
-    const me = players.find((e) => e.id === this.id);
-    if (me) dot(me.s, coast ? .026 : .045, "#ff5a2a");
+  drawMap(players, me) {
+    const c = this.map, S = this.session, g = this.fit(c), w = this.guide?.follow(this.id, me);
+    drawMini(g, c.width, c.height, this.chart, me, players.map((e) => ({ s: e.s, me: e.id === this.id, bot: !S.roster.find((r) => r.id === e.id) || S.roster.find((r) => r.id === e.id).bot, color: e.look.paint })), S.traffic || [], w, me.speed);
+    const text = w ? (this.guide.goal.name ? this.guide.goal.name + ", " : "") + far(w.left) : "";
+    if (this.wayText !== text) this.wayEl.textContent = this.wayText = text;
+  }
+  /* Dezenter Pfeil zu Mitfahrern, die man gerade nicht sieht. seen(s) sagt, ob ein Haus dazwischen steht */
+  drawMates(players, me, camera, seen) {
+    this.mates ??= new Map();
+    const W = this.el.clientWidth, H = this.el.clientHeight, live = new Set();
+    if (this.showMates && this.session.online)
+      for (const e of players) {
+        if (e.id === this.id || e.car.entry.bot) continue;
+        live.add(e.id);
+        let m = this.mates.get(e.id);
+        if (!m) {
+          const el = document.createElement("div");
+          el.className = "h-mate";
+          el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 16L12 15.500l-7.500 4z"/></svg><span></span>';
+          el.querySelector("svg").style.color = e.look.paint;
+          this.el.append(el);
+          this.mates.set(e.id, (m = { el, arrow: el.firstChild, label: el.lastChild, check: 0, hidden: false }));
+        }
+        const d = Math.hypot(e.s.x - me.x, e.s.z - me.z);
+        V.set(e.s.x, e.g.y + 1.9, e.s.z).applyMatrix4(camera.matrixWorldInverse);
+        const front = V.z < -0.5;
+        V.applyMatrix4(camera.projectionMatrix);
+        let x = front ? V.x : -V.x, y = front ? V.y : -Math.abs(V.y) - 1;
+        const on = front && Math.abs(x) < 0.94 && Math.abs(y) < 0.9;
+        if (performance.now() > m.check) (m.check = performance.now() + 220), (m.hidden = d < 110 && !seen(e.s));
+        const show = !on || d > 75 || m.hidden;
+        m.el.classList.toggle("on", show);
+        if (!show) continue;
+        let turn = Math.PI;
+        if (!on) {
+          // Am Rand entlang, unten bleibt Platz für Tacho und Minimap
+          const k = 1 / Math.max(Math.abs(x) / 0.9, Math.abs(y) / 0.62, 1e-3);
+          x *= k;
+          y *= k;
+          turn = Math.atan2(x * W, y * H);
+        }
+        m.el.style.transform = `translate(${((x + 1) / 2 * W).toFixed(1)}px, ${((1 - y) / 2 * H - (on ? 16 : 0)).toFixed(1)}px)`;
+        m.arrow.style.transform = `rotate(${turn.toFixed(2)}rad)`;
+        const text = e.car.entry.name + "  " + far(d);
+        if (m.text !== text) m.label.textContent = m.text = text;
+      }
+    for (const [id, m] of this.mates) if (!live.has(id)) (m.el.remove(), this.mates.delete(id));
   }
   dispose() {
     clearTimeout(this.nt);

@@ -1,15 +1,15 @@
 /* Eingabe: frei belegbare Tasten, Gamepads, Touch. Digitale Tasten laufen weich auf den Endwert. */
 export const ACTIONS = [
   ["gas", "Gas"], ["brake", "Bremse und rückwärts"], ["left", "Lenken links"], ["right", "Lenken rechts"], ["hand", "Handbremse"], ["nitro", "Nitro"],
-  ["center", "Kamera zentrieren"], ["cam", "Kamera wechseln"], ["back", "Nach hinten schauen"], ["reset", "Auto zurücksetzen"],
+  ["center", "Kamera zentrieren"], ["cam", "Kamera wechseln"], ["back", "Nach hinten schauen"], ["reset", "Auto zurücksetzen"], ["map", "Karte öffnen"],
   ["light", "Licht an und aus"], ["high", "Fernlicht"], ["blinkL", "Blinker links"], ["blinkR", "Blinker rechts"], ["hazard", "Warnblinker"], ["strobe", "Blitzer"], ["neon", "Unterbodenlicht"], ["horn", "Hupe"],
 ];
 const CAR = { light: ["KeyL"], high: ["KeyK"], blinkL: ["KeyQ"], blinkR: ["KeyE"], hazard: ["KeyX"], strobe: ["KeyF"], neon: ["KeyN"], horn: ["KeyG"] };
 export const DEFAULTS = {
-  solo: { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], gas: ["KeyW", "ArrowUp"], brake: ["KeyS", "ArrowDown"], hand: ["Space"], nitro: ["ShiftLeft", "ShiftRight"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], ...CAR },
-  p1: { left: ["KeyA"], right: ["KeyD"], gas: ["KeyW"], brake: ["KeyS"], hand: ["Space"], nitro: ["ShiftLeft"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], ...CAR },
+  solo: { left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], gas: ["KeyW", "ArrowUp"], brake: ["KeyS", "ArrowDown"], hand: ["Space"], nitro: ["ShiftLeft", "ShiftRight"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], map: ["KeyM"], ...CAR },
+  p1: { left: ["KeyA"], right: ["KeyD"], gas: ["KeyW"], brake: ["KeyS"], hand: ["Space"], nitro: ["ShiftLeft"], center: ["KeyR"], cam: ["KeyC"], back: ["KeyB"], reset: ["KeyT"], map: ["KeyM"], ...CAR },
   p2: {
-    left: ["ArrowLeft"], right: ["ArrowRight"], gas: ["ArrowUp"], brake: ["ArrowDown"], hand: ["ControlRight", "Numpad0"], nitro: ["ShiftRight", "NumpadDecimal"], center: ["Numpad3"], cam: ["Numpad5", "KeyP"], back: ["Numpad1"], reset: ["Backspace"],
+    left: ["ArrowLeft"], right: ["ArrowRight"], gas: ["ArrowUp"], brake: ["ArrowDown"], hand: ["ControlRight", "Numpad0"], nitro: ["ShiftRight", "NumpadDecimal"], center: ["Numpad3"], cam: ["Numpad5", "KeyP"], back: ["Numpad1"], reset: ["Backspace"], map: [],
     light: ["Numpad9"], high: ["NumpadSubtract"], blinkL: ["Numpad4"], blinkR: ["Numpad6"], hazard: ["Numpad8"], strobe: ["Numpad7"], neon: ["NumpadMultiply"], horn: ["NumpadAdd"],
   },
 };

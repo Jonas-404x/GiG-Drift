@@ -1,6 +1,9 @@
 /* Symbole der Oberfläche: 24er-Raster, gleiche Strichstärke, Farbe vom Text */
 const P = {
   back: '<path d="M15 5l-7 7 7 7"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   down: '<path d="M6 9.5l6 6 6-6"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15V7a3 3 0 0 1 3-3h7"/>',

@@ -374,7 +374,7 @@ function extraMats() {
     black: phys({ color: 0x0b0b0d, roughness: 0.3 }),
     metal: std({ color: 0xb4b8bf, roughness: 0.28, metalness: 1 }),
     titan: std({ map: titanTex(), roughness: 0.2, metalness: 1 }),
-    soot: std({ color: 0x0a0908, roughness: 0.95 }),
+    soot: new THREE.MeshBasicMaterial({ color: 0x020202, side: THREE.DoubleSide }), // Innenwand des Rohrs: von beiden Seiten und ohne Licht, sonst wirkt es wie zugeschweißt
     strap: std({ color: 0xc81e14, roughness: 0.35 }),
   });
 }

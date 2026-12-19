@@ -93,7 +93,7 @@ function parts(gltf, plain) {
       else if (role === "paint") m = plain ? new Solid({ color: 0xffffff }) : new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.12 });
       else if (role === "glass") m = new Solid({ color: 0x080b0e, ...(plain ? {} : { roughness: 0.06, metalness: 0.2 }) });
       else m = new Solid({ map, color: src.color, side: role === "rim" ? THREE.DoubleSide : THREE.FrontSide, ...(plain ? {} : { roughness: role === "rim" ? 0.5 : 0.62 }) });
-      if (role === "rim") m.color.multiplyScalar(0.62); // sonst strahlen helle Felgen im Dunkeln
+      if (role === "rim") m.color.multiplyScalar(0.44); // sonst strahlen helle Felgen im Dunkeln
       mats.set(key, onCar(m));
     }
     return mats.get(key);

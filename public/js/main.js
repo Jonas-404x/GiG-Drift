@@ -10,6 +10,7 @@ import { trackPath } from "./hud.js";
 import { audio } from "./engine-audio.js";
 import { Music } from "./music.js";
 import { Bench } from "./bench.js";
+import { BigMap } from "./map.js";
 import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS, clock } from "./options.js";
 import { MOODS, TIMES } from "./sky.js";
 import { tuning, strobeRow, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
@@ -378,6 +379,7 @@ async function run(make, devices) {
     oncamera: (m) => ((opt.camera = m), store()),
     onload: (p) => race === r && load.set(p),
     onhold: () => race === r && audio.suspend(),
+    onmap: () => openMap(!bigmap),
     onstat: (dt, s, car, score) => account.stats.tick(dt, s, car, session.track.id, score),
     best: save.best[session.track.id] || 0,
     onbest: (v) => ((save.best[session.track.id] = v), store()),
@@ -403,6 +405,7 @@ async function run(make, devices) {
   load.close();
 }
 function endRace() {
+  openMap(false);
   if (race) account.keep();
   race?.dispose();
   race = null;
@@ -441,7 +444,25 @@ function play() {
   }), Object.fromEntries(ids.map((id, i) => [id, n > 1 ? save.devices[i] : "solo"])));
   lastStart();
 }
+let bigmap = null;
+/* Große Karte: allein bleibt die Zeit stehen, online fährt die Runde weiter */
+function openMap(on) {
+  if (!!bigmap === on || (on && (!race?.ready || toMenu.busy || going || screen))) return;
+  if (on) bigmap = new BigMap(race, () => openMap(false));
+  else {
+    bigmap.close();
+    bigmap = null;
+  }
+  document.body.classList.toggle("mapping", on);
+  input.active = !on && !!race;
+  input.keys.clear();
+  if (!race || race.session.online) return;
+  race.hold(on);
+  if (!on) audio.resume();
+  audio.fade(on ? 0 : 1, on ? 0.7 : 0.5);
+}
 function pause(on) {
+  openMap(false);
   if (!race?.ready || toMenu.busy || going) return;
   // Allein und im Splitscreen läuft die Zeit aus; online geht die Runde hinter dem Menü weiter
   if (!race.session.online) {
@@ -791,8 +812,10 @@ addEventListener("keydown", (e) => {
   show(screen);
 }, true);
 addEventListener("keydown", (e) => {
+  if (race && !e.repeat && !screen && (MAPS.solo.map.includes(e.code) || MAPS.p1.map.includes(e.code))) return openMap(!bigmap);
   if (e.code === "Escape") {
-    if (race) screen === "settings" ? show("pause") : pause(screen !== "pause");
+    if (bigmap) openMap(false);
+    else if (race) screen === "settings" ? show("pause") : pause(screen !== "pause");
     else if (screen !== "home") ACT.back();
   } else if (bench.on && MAPS.solo.gas.includes(e.code) && !e.code.startsWith("Arrow") && !e.target.matches("input,select")) rev(true);
   else if (screen && /^Arrow(Up|Down)$/.test(e.code) && !e.target.matches("input,select")) {
@@ -820,7 +843,7 @@ for (const b of document.querySelectorAll("#touch [data-t]")) {
   for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(n, () => set(false));
 }
 
-let padStart = false, fpsN = 0, fpsT = 0;
+let padStart = false, padMap = false, fpsN = 0, fpsT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (t - last) / 1000);
@@ -835,6 +858,9 @@ function loop(t) {
     }
     fpsN = fpsT = 0;
   }
+  const mp = race && !screen && input.pads().some((p) => p.buttons[8]?.pressed);
+  if (mp && !padMap) openMap(!bigmap);
+  padMap = mp;
   const st = race && input.pads().some((p) => p.buttons[9]?.pressed);
   if (st && !padStart) pause(screen !== "pause");
   padStart = st;

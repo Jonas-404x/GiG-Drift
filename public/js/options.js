@@ -40,7 +40,9 @@ export const TABS = {
   anzeige: ["Anzeige", [
     ["size", "Größe", "range", 0.7, 1.4, 0.05, pct],
     ["tacho", "Tacho", "toggle"],
-    ["map", "Streckenkarte", "toggle"],
+    ["map", "Minimap", "toggle"],
+    ["path", "Route auf der Straße", "toggle"],
+    ["mates", "Pfeil zu Mitfahrern", "toggle"],
     ["score", "Punkte", "toggle"],
     ["names", "Namen über Autos", "toggle", "menu"],
     ["mph", "Meilen statt Kilometer", "toggle"],
@@ -52,7 +54,7 @@ export const DEFAULT_OPT = {
   volume: 0.8, engine: 1, tyres: 1, effects: 1, clicks: 1, music: 0.6, drive: 0,
   steer: 1, dead: 0.09, vib: true,
   camera: 0, fov: 0, dist: 0, shake: 1, look: 1, garage: 1, invert: false, wait: 1.4,
-  size: 1, map: true, tacho: true, score: true, names: true, mph: false,
+  size: 1, map: true, path: true, mates: true, tacho: true, score: true, names: true, mph: false,
 };
 const ROW = Object.fromEntries(Object.values(TABS).flatMap(([, l]) => l.map((r) => [r[0], r])));
 /* Gespeichertes übernehmen, soweit es zur Einstellung passt */
@@ -73,8 +75,8 @@ export function selectQuality(options, value) {
 /* Form, die die Fahrt erwartet */
 export const raceOpt = (o) => ({
   cam: { fov: o.fov, dist: o.dist, shake: o.shake, look: o.look, invert: o.invert, wait: o.wait },
-  hud: { size: o.size, map: o.map, tacho: o.tacho, score: o.score, mph: o.mph },
-  time: o.time, smoke: o.smoke, strobes: o.strobes, names: o.names,
+  hud: { size: o.size, map: o.map, mates: o.mates, tacho: o.tacho, score: o.score, mph: o.mph },
+  time: o.time, smoke: o.smoke, strobes: o.strobes, names: o.names, path: o.path,
 });
 /* Quellen der Modelle: CC BY verlangt die Nennung im Spiel */
 export const CREDITS = [

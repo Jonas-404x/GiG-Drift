@@ -8,6 +8,8 @@ import { MOTORS } from "./motors.js";
 import { Cones } from "./cones.js";
 import { Effects } from "./fx.js";
 import { Hud } from "./hud.js";
+import { chart, Guide } from "./map.js";
+import { Trail } from "./trail.js";
 import { audio } from "./engine-audio.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
@@ -140,6 +142,7 @@ export class Race {
     this.views = [];
     this.t = 0;
     this.ready = false;
+    this.guide = new Guide(this.session.track);
   }
   // Wie in der Garage: ab Mittel sehen alle lokalen Fahrer das volle Modell.
   model(e) {
@@ -205,6 +208,8 @@ export class Race {
     if (this.dead) return;
     this.fx = new Effects(scene, this.world.mood, q, this.opt?.smoke ?? 1);
     if (S.track.lot?.city) await (this.traffic = new Traffic(scene, q, this.potato)).load(this.base);
+    this.chart = chart(S.track, !this.potato && q > 0);
+    if (n === 1) this.trail = new Trail(scene, (x, z, ti) => (this.world.H.xz ? this.world.H.xz(x, z) : this.world.H.road(P.nearest(S.track, x, z, ti).at)));
     if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
     for (const e of S.roster) this.add(e, await this.model(e));
     const rects = LAYOUT[n] || LAYOUT[4], tall = innerHeight > innerWidth;
@@ -216,7 +221,7 @@ export class Race {
       box.className = "view";
       box.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
       this.root.append(box);
-      const hud = new Hud(box, S, id, { small: n > 1, name: n > 1 ? S.roster.find((e) => e.id === id).name : "", best: i ? 0 : this.best, help: this.help, opt: this.opt });
+      const hud = new Hud(box, S, id, { small: n > 1, name: n > 1 ? S.roster.find((e) => e.id === id).name : "", best: i ? 0 : this.best, help: this.help, opt: this.opt, chart: this.chart, guide: this.guide, onmap: () => this.onmap?.() });
       hud.onbest = (v) => (audio.playUi("lap"), i === 0 && this.onbest?.(v));
       return {
         id, cam, hud, box, rect, scene, minScale: q > 0 ? 0.8 : 0.5, camera: cam.camera, li: LIGHT.head | (S.roster.find((e) => e.id === id)?.look?.strobe ? LIGHT.strobe : 0),
@@ -227,9 +232,10 @@ export class Race {
             // Vom Fahrersitz aus soll das Licht unter dem Auto nicht durch den Boden scheinen
             if (c.neon) c.neon.visible = !!c.look.glow && !c.neonOff && !(cid === id && cam.mode === 3);
             if (!c.tag) continue;
-            const d = c.group.position.distanceTo(cam.camera.position), k = clamp(d * 0.075, 0.5, 2.4);
-            c.tag.visible = cid !== id && d > 8 && d < 75;
-            c.tag.scale.set(k * 4, k, 1);
+            const d = c.group.position.distanceTo(cam.camera.position), k = clamp(d * 0.03, 0.24, 1.9);
+            c.tag.visible = cid !== id && d > 6 && d < 75;
+            c.tag.scale.set(k * 6, k, 1);
+            c.tag.position.y = 1.62 + k * 0.6;
           }
         },
       };
@@ -388,7 +394,15 @@ export class Race {
       if (!e) continue;
       v.cam.update(e.s, dt, e.g, (S.startsAt - now) / 1000, v.back, v.look, e.car);
       if (dt && (Math.abs(e.s.slip) > 0.2 && e.s.speed > 6 || e.s.hit > 2 || (e.s.brake > 0.9 && e.s.wheel > 7 && e.s.speed < 4)) && (v.rum = (v.rum || 0) - dt) < 0) (v.rum = 0.1), this.input.rumble(this.devices[v.id] || "none", e.s.hit > 2 ? 0.9 : 0.08, e.s.hit > 2 ? 0.8 : 0.18 + Math.abs(e.s.slip) * 0.25);
-      v.hud.update(dt, e.s, list);
+      v.hud.update(dt, e.s, list, v.camera, (o) => {
+        const c = v.camera.position, dx = o.x - c.x, dz = o.z - c.z, d = Math.hypot(dx, dz) || 1;
+        return v.cam.room(c, dx / d, dz / d, d) >= 1;
+      });
+      if (this.guide.goal) {
+        const w = this.guide.follow(v.id, e.s);
+        if (v === this.views[0]) this.trail?.update(w, e.s, this.opt?.path !== false, this.world.mood.lit);
+        if (w.left < 16) this.guide.set(null), v.hud.note("Ziel erreicht", 2200);
+      } else if (v === this.views[0]) this.trail?.update(null);
       if (dt && v === this.views[0] && now >= S.startsAt) this.onstat?.(dt, e.s, e.look.car, S.info(v.id)?.score || 0);
     }
     for (const v of this.views) v.cam.camera.far = this.potato ? 420 : 2600;
@@ -472,6 +486,7 @@ export class Race {
     this.fx?.dispose();
     this.cones?.dispose();
     this.traffic?.dispose();
+    this.trail?.dispose();
     this.world?.dispose();
     this.env?.vehicle?.dispose();
     this.env?.background.dispose();
@@ -482,26 +497,27 @@ export class Race {
 // Kurz Luft lassen, damit der Ladebalken weiterläuft
 const pause = () => new Promise((ok) => setTimeout(ok, 0));
 
+/* Name über dem Auto: klein, dunkel hinterlegt, auf jede Entfernung gleich gut lesbar */
 function nameTag(name) {
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 64;
+  c.width = 768;
+  c.height = 128;
   const g = c.getContext("2d");
-  g.font = `600 34px "IBM Plex Sans",sans-serif`;
-  const w = Math.min(236, g.measureText(name).width + 36);
-  g.fillStyle = "rgba(232,69,42,.92)";
+  g.font = `600 62px "IBM Plex Sans",sans-serif`;
+  const w = Math.min(740, g.measureText(name).width + 64);
+  g.fillStyle = "rgba(20,12,10,.62)";
   g.beginPath();
-  g.roundRect(128 - w / 2, 8, w, 48, 16);
+  g.roundRect(384 - w / 2, 16, w, 96, 34);
   g.fill();
   g.fillStyle = "#f6ead9";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(name, 128, 33, 210);
+  g.fillText(name, 384, 67, 690);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, fog: false }));
-  s.scale.set(1.9, 0.475, 1);
-  s.position.y = 1.95;
+  s.scale.set(1.8, 0.3, 1);
+  s.position.y = 1.8;
   s.renderOrder = 6;
   return s;
 }
