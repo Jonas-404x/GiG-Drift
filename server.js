@@ -38,7 +38,8 @@ function createServer() {
   const app = express(), server = http.createServer(app), io = new Server(server, { maxHttpBufferSize: 64 * 1024, perMessageDeflate: false });
   const PUB = path.join(__dirname, "public"), THREE = path.join(__dirname, "node_modules/three");
   app.disable("x-powered-by");
-  app.set("trust proxy", 1); // Render steht davor: sonst teilen sich alle Besucher eine Adresse
+  // Auf Render steht ein Proxy davor: sonst teilen sich alle Besucher eine Adresse. Ohne Proxy wäre die Angabe fälschbar.
+  if (process.env.RENDER) app.set("trust proxy", 1);
   require("./account-proxy").mountAccounts(app);
   app.get("/health", (q, r) => r.json({ ok: true }));
   app.use("/vendor/three/build", express.static(path.join(THREE, "build"), { maxAge: "1d" }));

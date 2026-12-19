@@ -49,10 +49,12 @@ const write = (k, v) => {
   } catch { /* privater Modus */ }
 };
 
+const key = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => (b % 36).toString(36)).join("");
+
 export class Stats {
   constructor() {
     this.dev = read(KEY + "dev");
-    if (!/^[a-z0-9]{10}$/.test(this.dev || "")) write(KEY + "dev", (this.dev = Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => (b % 36).toString(36)).join("")));
+    if (!/^[a-z0-9]{10}$/.test(this.dev || "")) write(KEY + "dev", (this.dev = key()));
     this.use("", null);
   }
   /* Zu einem Konto (oder "" für Gast) wechseln. cloud = Stand aller Geräte vom Server */
@@ -60,15 +62,25 @@ export class Stats {
     this.save();
     this.uid = uid;
     this.others = { ...(uid && read(KEY + uid + ":all")), ...cloud };
-    this.mine = later(this.others[this.dev], read(KEY + (uid || "guest")) || {});
+    let own = read(KEY + (uid || "guest"));
+    if (!uid) {
+      // Gastfahrten tragen eine Kennung, damit ein zweiter offener Tab sie nicht noch einmal einbringt
+      if (!own || this.taken(own.id)) own = null;
+      this.batch = own?.id || key();
+    }
+    this.mine = later(this.others[this.dev], own || {});
     delete this.others[this.dev];
     this.score = null;
     if (cloud) write(KEY + uid + ":all", this.others);
   }
+  taken(id) {
+    return !!id && (read(KEY + "taken") || []).includes(id);
+  }
   /* Was vor der Anmeldung gefahren wurde, zählt fürs Konto mit, genau einmal */
   adoptGuest() {
     const g = read(KEY + "guest");
-    if (!this.uid || !g) return;
+    if (!this.uid || !g || this.taken(g.id)) return;
+    write(KEY + "taken", [...(read(KEY + "taken") || []), g.id].slice(-40));
     this.mine = sum([this.mine, g]);
     try {
       localStorage.removeItem(KEY + "guest");
@@ -99,7 +111,12 @@ export class Stats {
     M.tracks[track] = (M.tracks[track] || 0) + dt;
   }
   save() {
-    if (this.mine?.t) write(KEY + (this.uid || "guest"), this.mine);
+    if (!this.mine?.t) return;
+    if (this.uid) return write(KEY + this.uid, this.mine);
+    if (!this.taken(this.batch)) return write(KEY + "guest", { ...this.mine, id: this.batch });
+    // In einem anderen Tab schon ins Konto übernommen: hier neu anfangen
+    this.mine = blank();
+    this.batch = key();
   }
   /* Für den Server: nur die Zähler dieses Geräts */
   patch() {

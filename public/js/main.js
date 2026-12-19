@@ -115,7 +115,13 @@ account = new DriftAccount({
   names: { car: (id) => P.CARS[id]?.name || id, track: (id) => P.TRACKS[id]?.name || id },
   /* first = dieses Konto war noch nie in GIG-DRIFT: die Garage von vor der Anmeldung zieht mit um */
   onProfile(profile, data, first) {
-    if (first) Object.assign(save, structuredClone(guest), { name: profile.username });
+    if (first) {
+      Object.assign(save, structuredClone(guest), { name: profile.username });
+      // Was beim ersten Mal nicht mehr hochgeladen werden konnte, ist neuer als die Gastgarage
+      if (CAR_IDS.includes(data?.car)) save.car = data.car;
+      Object.assign(save.looks, structuredClone(data?.looks || {}));
+      for (const [k, v] of Object.entries(data?.best || {})) save.best[k] = Math.max(v, save.best[k] || 0);
+    }
     else if (profile) {
       save.name = profile.username;
       save.car = CAR_IDS.includes(data?.car) ? data.car : save.car;

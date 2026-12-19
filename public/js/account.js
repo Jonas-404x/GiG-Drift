@@ -166,7 +166,8 @@ export class DriftAccount {
   }
   remember() {
     if (!this.profile) return;
-    const all = this.inFlight || this.pending ? merged(this.inFlight, this.pending) : null, key = "gig-drift-outbox:" + this.profile.uid;
+    // Ein Upload, der beim Kontowechsel noch läuft, gehört dem vorigen Konto
+    const sent = this.sender === this.profile.uid ? this.inFlight : null, all = sent || this.pending ? merged(sent, this.pending) : null, key = "gig-drift-outbox:" + this.profile.uid;
     try {
       all ? localStorage.setItem(key, JSON.stringify(all)) : localStorage.removeItem(key);
     } catch { /* privater Modus */ }
@@ -204,6 +205,7 @@ export class DriftAccount {
     const patch = this.pending, { uid } = this.profile, user = this.user;
     this.pending = null;
     this.inFlight = patch;
+    this.sender = uid;
     this.sending = true;
     if (this.state !== "wait") this.status("busy");
     let error = null;
@@ -214,7 +216,7 @@ export class DriftAccount {
     }
     this.sending = false;
     this.inFlight = null;
-    if (this.profile?.uid !== uid) return;
+    if (this.profile?.uid !== uid) return void (this.pending && this.later(1));
     if (!error) {
       this.fails = 0;
       this.remember();

@@ -65,3 +65,52 @@ test("Kontodienst: schläft der Server, kommt 503 statt eines Absturzes", async 
   assert.equal(r.status, 503);
   assert.equal((await r.json()).ok, false);
 });
+
+const box = (t) => {
+  const m = new Map();
+  global.localStorage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+  t.after(() => delete global.localStorage);
+  return m;
+};
+test("Zwei offene Tabs bringen dieselben Gastfahrten nur einmal ins Konto", async (t) => {
+  box(t);
+  const { Stats } = await import("../public/js/stats.js"), drive = { speed: 20, slip: 0 };
+  const A = new Stats();
+  for (let i = 0; i < 100; i++) A.tick(0.1, drive, "s15", "city", 0);
+  A.save();
+  const B = new Stats();
+  assert.equal(Math.round(B.mine.t), 10);
+  A.use("konto", {});
+  A.adoptGuest();
+  B.use("konto", {});
+  B.adoptGuest();
+  assert.equal(Math.round(A.total().t), 10);
+  assert.equal(Math.round(B.total().t), 10);
+  // Nach dem Abmelden beginnt eine neue Gastzählung, die wieder zählt
+  B.use("", null);
+  assert.equal(B.mine.t, 0);
+  for (let i = 0; i < 50; i++) B.tick(0.1, drive, "m3", "city", 0);
+  B.use("konto", {});
+  B.adoptGuest();
+  assert.equal(Math.round(B.total().t), 15);
+});
+
+test("Läuft beim Kontowechsel noch ein Upload, landet er nie im neuen Konto", async (t) => {
+  const m = box(t);
+  global.window = {};
+  t.after(() => delete global.window);
+  const { DriftAccount } = await import("../public/js/account.js");
+  const a = Object.assign(Object.create(DriftAccount.prototype), { profile: { uid: "A" }, user: {}, state: "ok", fails: 0, pending: { looks: { s15: { paint: "#aaaaaa" } } }, dialog: { querySelector: () => null }, notify() {} });
+  let done;
+  const sent = [];
+  a.request = (p, method, patch) => (sent.push(patch), new Promise((ok) => (done = ok)));
+  const run = a.flush();
+  a.profile = { uid: "B" };
+  a.queue({ car: "m3", looks: {} }, 99);
+  assert.deepEqual(JSON.parse(m.get("gig-drift-outbox:B")), { car: "m3", looks: {}, best: {} });
+  done({});
+  await run;
+  assert.deepEqual(a.pending.looks, {}); // B wartet noch auf seinen eigenen Upload
+  clearTimeout(a.timer);
+  assert.equal(sent.length, 1);
+});
