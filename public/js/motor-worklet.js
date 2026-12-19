@@ -3,7 +3,7 @@
    dazu kommt das Rauschen des strömenden Gases. Ausgang 0 ist dieser rohe Auspuff: engine-audio.js schickt ihn
    durch die aufgenommene Antwort eines echten Auspuffs (Faltung), erst das macht daraus ein Auto.
    Ausgang 1 ist alles, was nicht durch den Auspuff geht: Ansaugung, Ventiltrieb, Lader, Abblasen, Getriebe. */
-const TAU = Math.PI * 2, FLUTTER = 3.2;
+const TAU = Math.PI * 2, FLUTTER = 2.1;
 
 class Delay {
   constructor(n) {
@@ -68,13 +68,14 @@ class Motor extends AudioWorkletProcessor {
     this.hiss = new Svf();
     this.flut = new Svf();
     this.flut2 = new Svf();
+    this.flut3 = new Svf();
     this.tick = new Svf();
     this.crack = new Svf();
     this.w = [0, 0.3];
     this.idleLfo = this.drift = 0;
     this.bangs = this.bangNext = 0;
     this.bang = { v: 0, env: 0, snap: 0, low: 0, ph: 0 };
-    this.f = { on: 0, t: 0, ph: 0, env: 0, hit: 0, tone: 0 };
+    this.f = { on: 0, t: 0, ph: 0, env: 0, hit: 0, tone: 0, gap: 1 };
     this.cut = 0;
     this.seed = 1 + Math.floor(Math.random() * 1e6);
     this.n1 = this.n2 = this.n3 = 0;
@@ -91,7 +92,7 @@ class Motor extends AudioWorkletProcessor {
     return (x >>> 0) / 4294967296;
   }
   blow(v) {
-    this.f.on = v; this.f.t = this.f.ph = 0; this.f.env = 1;
+    this.f.on = v; this.f.t = this.f.ph = 0; this.f.env = this.f.gap = 1;
   }
   process(_, outputs) {
     if (this.dead) return false;
@@ -198,15 +199,19 @@ class Motor extends AudioWorkletProcessor {
         if (F.on > 0.01) {
           F.t += 1 / sr;
           if (c.flutter > 0) {
-            // Luft schlägt durch das Verdichterrad zurück: stu-tu-tu-tu. Jeder Schlag setzt hart ein, fällt in der
-            // Tonhöhe ab und kommt etwas später und leiser als der vorige
-            F.ph += ((19 - 9 * Math.min(1, F.t / 0.8)) * c.flutter) / sr;
-            if (F.ph >= 1) (F.ph -= 1), (F.env = 1);
-            F.env *= 1 - 42 / sr;
-            F.hit += (F.env - F.hit) * 0.012;
-            const e = Math.max(0, F.hit - 0.07) * Math.exp(-F.t * 2.1) * F.on, hz = 620 + 1500 * F.hit;
-            F.tone = (F.tone + hz / sr) % 1;
-            q += (this.flut.run(noise, hz, 0.28) * 1.5 + this.flut2.run(noise, hz * 2.3, 0.4) * 0.6 + Math.sin(F.tone * TAU) * 0.16) * e * FLUTTER;
+            /* Luft schlägt durch das Verdichterrad zurück: stu-tu-tu-tu. Jeder Stoß ist ein weicher Luftschwall, kein Klacken:
+               er schwillt in wenigen Millisekunden an, fällt in der Tonhöhe ab und klingt im Ansaugrohr nach.
+               Dazwischen strömt die Luft weiter, die Stöße werden langsamer, leiser und dumpfer. */
+            const old = Math.min(1, F.t / 1.1);
+            F.ph += ((20.5 - 10 * Math.sqrt(old)) * c.flutter * F.gap) / sr;
+            if (F.ph >= 1) (F.ph -= 1), (F.env = 0.84 + this.rnd() * 0.16), (F.gap = 0.94 + this.rnd() * 0.12);
+            F.env *= 1 - 36 / sr;
+            F.hit += (F.env - F.hit) * (190 / sr);
+            const fade = Math.exp(-F.t * 2) * Math.min(1, F.t * 140) * F.on, puff = F.hit * F.hit * 1.5, air = this.n1 * 1.4;
+            const hz = (430 + 1050 * F.hit) * (1.12 - 0.3 * old);
+            const tube = this.flut.run(air, hz, 0.42), mouth = this.flut2.run(air, hz * 2.35, 0.55), body = this.flut3.run(this.n2, 270, 0.5);
+            F.tone = (F.tone + (3300 - 1900 * old - 260 * F.hit) / sr) % 1;
+            q += ((tube * 1.15 + mouth * 0.5) * (puff + 0.1) + body * 1.5 * puff + this.hiss.run(noise, 3900, 0.8) * 0.12 * (puff + 0.18) + Math.sin(F.tone * TAU + noise * 0.25) * 0.016 * (1 - 0.5 * F.hit)) * fade * FLUTTER;
           }
           if (c.vent > 0) {
             const e = Math.min(1, F.t * 90) * Math.exp(-F.t * 7.5) * F.on;
