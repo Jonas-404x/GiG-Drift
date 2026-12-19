@@ -14,6 +14,8 @@ import { Trail } from "./trail.js";
 import { audio } from "./engine-audio.js";
 import { Shop } from "./shop.js";
 import { parked } from "./zone.js";
+import { Bay } from "./bay.js";
+import { icon } from "./icons.js";
 const P = window.GiGDriftPhysics;
 const { clamp, wrap, smooth } = P;
 const LAYOUT = {
@@ -215,7 +217,7 @@ export class Race {
       const b = (v.offer = document.createElement("button")), d = this.devices[v.id] || "";
       b.className = "h-offer";
       b.type = "button";
-      b.innerHTML = `<kbd>${d.startsWith("pad") ? "Y" : d === "p2" ? "Enter" : "E"}</kbd><span>Fahrzeug anpassen</span>`;
+      b.innerHTML = `<i>${icon("wrench")}</i><span><small>Kita Works</small><b>Fahrzeug anpassen</b></span><kbd>${d.startsWith("pad") ? "Y" : d === "p2" ? "Enter" : "E"}</kbd>`;
       b.addEventListener("click", () => this.enterShop(v));
       v.box.append(b);
     }
@@ -261,6 +263,7 @@ export class Race {
       this.lots = new Parked(scene, S.track.parked || [], q, this.potato);
       await Promise.all([(this.traffic = new Traffic(scene, q, this.potato)).load(this.base), this.lots.load(this.base).catch((e) => console.warn("Parkende Autos:", e))]);
     }
+    if (S.track.lot?.city?.garage) this.bay = new Bay(scene, S.track.lot.city.garage);
     this.chart = chart(S.track, !this.potato && q > 0);
     if (n === 1) this.trail = new Trail(scene, (x, z, ti) => (this.world.H.xz ? this.world.H.xz(x, z) : this.world.H.road(P.nearest(S.track, x, z, ti).at)));
     if (this.world.cones) this.cones = new Cones(scene, this.world.cones, q > 0);
@@ -479,6 +482,7 @@ export class Race {
     // Andere Autos ab einer gewissen Entfernung einfacher zeichnen; kleiner Puffer, damit nichts hin und her springt
     if (this.views.length === 1) for (const c of this.cars.values()) c.setFar(this.views[0].camera.position.distanceTo(c.group.position) > this.reach() + (c.isFar ? -2 : 2));
     this.cones?.update(dt, list.map((l) => l.s));
+    this.bay?.update(dt, Math.min(...S.humans.map((h) => Math.hypot(S.cars.get(h).x - this.bay.at.x, S.cars.get(h).z - this.bay.at.z))), this.views.some((v) => v.ready), !!this.shop);
     if (this.traffic) {
       const cams = this.views.map((v) => v.camera);
       this.traffic.update(dt, this.curbside.length ? [...S.traffic, ...this.curbside] : S.traffic, cams, H.xz, this.world.mood.lit);
@@ -566,6 +570,7 @@ export class Race {
     for (const v of this.views) (v.hud.dispose(), v.box.remove());
     this.fx?.dispose();
     this.cones?.dispose();
+    this.bay?.dispose();
     this.traffic?.dispose();
     this.lots?.dispose();
     this.trail?.dispose();

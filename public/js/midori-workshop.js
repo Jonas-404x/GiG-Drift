@@ -190,9 +190,10 @@ export function paintWorkshop({p,c,b,frame,beam,add,root,inst,Quads,q}){
  });
  const pm=new THREE.MeshStandardMaterial({map:poster,emissiveMap:poster,emissive:0xffffff,emissiveIntensity:.24,side:THREE.DoubleSide});
  const posterGeo=new Quads();
- posterGeo.quad(pt(-3.3,y+1.83,d-.43),pt(3.3,y+1.83,d-.43),pt(3.3,y+5.13,d-.43),pt(-3.3,y+5.13,d-.43));
+ // Wer in der Halle zur Rückwand schaut, hat +u links: dort beginnt die Schrift.
+ posterGeo.quad(pt(3.3,y+1.83,d-.43),pt(-3.3,y+1.83,d-.43),pt(-3.3,y+5.13,d-.43),pt(3.3,y+5.13,d-.43));
  add(posterGeo.geo(),pm,false);
- placard(16,-9.5,2.84,d-.43,true);placard(17,9.5,2.84,d-.43,true);
+ placard(16,-9.5,2.84,d-.43,1);placard(17,9.5,2.84,d-.43,1);
  // Roof equipment and outside identification.
  B(basic,w*.57,6.12,d*.28,4.3,1.2,3.2,iron);
  for(let i=0;i<5;i++)B(detail,w*.57,6.25+i*.18,d*.28-1.62,3.75,.06,.08,char);
