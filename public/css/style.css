@@ -281,8 +281,8 @@ body.held #hud { opacity: 0; }
 [data-screen="home"] #panel { width: min(600px, 100%); }
 .gates { grid-template-columns: 1fr 1fr; gap: 12px; }
 nav .gate { position: relative; display: block; min-height: 0; padding: 0; aspect-ratio: 2.15; border-radius: 20px; overflow: hidden; background: #2b1a15; isolation: isolate; box-shadow: 0 5px 0 #0c0706; transition: translate .15s, box-shadow .15s; }
-nav .gate.big { grid-column: 1 / -1; aspect-ratio: 3.5; }
-nav .gate.low { aspect-ratio: 4.2; }
+nav .gate.big { grid-column: 1 / -1; aspect-ratio: 3.9; }
+nav .gate.low { aspect-ratio: 4.5; }
 .gate { --bg: #2b1a15; --hot: #e8452a; --ink2: #1a0f0c; color: #f3e4d0; }
 .gate .art { position: absolute; right: 10px; top: 8px; bottom: 8px; height: calc(100% - 16px); width: 62%; stroke: none; transition: translate .4s var(--out); }
 .gate:not(.big) .art { width: 42%; top: 12px; right: 14px; height: calc(100% - 24px); }
@@ -542,26 +542,27 @@ body.held.preview-graphics #game { filter:none; }
   .touching .h-tacho { right: auto; left: 22px; translate: none; transform-origin: 0 100%; bottom: 112px; scale: .72; }
 }
 
-/* ---------- Werbung für den Nivo-Client, unten rechts im Hauptmenü ---------- */
-#nivo { position: fixed; z-index: 3; right: max(28px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); animation: rise .5s var(--out) .5s backwards; }
-.nivo { position: relative; display: grid; grid-template-columns: 40px auto auto; align-items: center; gap: 16px; padding: 14px 16px 14px 18px; border-radius: 18px; background: #17171a; color: #f5f5f6; text-decoration: none; overflow: hidden; isolation: isolate; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 10px 30px rgb(0 0 0 / .35); transition: background .2s, scale .15s; }
-.nivo:hover { background: #202025; }
+/* ---------- Werbung für den Nivo-Client: klein, ganz unten links in der Ecke ---------- */
+#nivo[hidden] { display: none; }
+#nivo { position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); width: 236px; animation: rise .5s var(--out) .25s backwards; }
+.nivo { --sky: #7cc8ff; position: relative; display: flex; align-items: center; height: 52px; color: #f2f6fa; text-decoration: none; perspective: 500px; pointer-events: auto; transition: scale .15s, opacity .2s; font-size: 14px; opacity: .86; }
+.nivo:hover, .nivo:focus-visible { opacity: 1; }
 .nivo:active { scale: .98; }
-.nivo > svg { width: 40px; height: 56px; stroke: none; overflow: visible; }
-.nivo .nv-t { display: grid; line-height: 1.25; }
-.nivo b { font-size: 18px; letter-spacing: .01em; }
-.nivo b i { font-style: normal; font-weight: 400; }
-.nivo small { color: #a9a9b2; font-size: 13px; }
-.nivo em { font-style: normal; font-weight: 600; font-size: 14px; padding: 9px 13px; border-radius: 11px; background: #f5f5f6; color: #17171a; }
-.nivo .band { animation: nv-wave 5s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
-.nivo .b1 { animation-delay: -.5s; }
-.nivo .shine { animation: nv-shine 5s ease-in-out infinite; opacity: .9; }
-.nivo .cubes { position: absolute; inset: 0; z-index: -1; }
-.nivo .cubes i { position: absolute; bottom: -18px; width: 12px; height: 12px; border-radius: 2px; background: rgb(255 255 255 / .09); animation: nv-cube 7s linear infinite; }
-.nivo .cubes i:nth-child(1) { left: 16%; } .nivo .cubes i:nth-child(2) { left: 38%; width: 18px; height: 18px; animation-delay: -2.4s; animation-duration: 9s; } .nivo .cubes i:nth-child(3) { left: 57%; animation-delay: -4.6s; } .nivo .cubes i:nth-child(4) { left: 74%; width: 16px; height: 16px; animation-delay: -1.2s; animation-duration: 8s; } .nivo .cubes i:nth-child(5) { left: 91%; animation-delay: -5.8s; }
-@keyframes nv-wave { 0%, 62%, 100% { transform: none; } 72% { transform: translateX(-5px) skewY(-5deg); } 84% { transform: translateX(4px) skewY(4deg); } }
-@keyframes nv-shine { 0%, 66% { transform: translateX(0); } 88%, 100% { transform: translateX(190px); } }
-@keyframes nv-cube { from { transform: translateY(0) rotate(0); opacity: 0; } 15%, 70% { opacity: 1; } to { transform: translateY(-120px) rotate(120deg); opacity: 0; } }
-@media (max-width: 1080px) { .nivo { grid-template-columns: 34px auto; gap: 12px; padding: 11px 16px 11px 13px; } .nivo em { display: none; } .nivo > svg { width: 34px; height: 46px; } }
-@media (max-width: 820px), (orientation: portrait) { #nivo { top: max(76px, calc(env(safe-area-inset-top) + 64px)); bottom: auto; right: 16px; } .nivo small { display: none; } }
-@media (prefers-reduced-motion: reduce) { .nivo *, .gate:hover * { animation: none !important; } .nivo .cubes { display: none; } }
+.nivo > i { position: absolute; left: 0; top: 0; }
+.nv-box { height: 100%; width: 52px; border-radius: 15px; background: linear-gradient(160deg, rgb(255 255 255 / .1), rgb(255 255 255 / .02) 45%, transparent 62%), rgb(15 19 28 / .8); box-shadow: inset 0 0 0 1px rgb(190 225 255 / .13), inset 0 1px 1px rgb(255 255 255 / .16); }
+.nivo:hover .nv-box { box-shadow: inset 0 0 0 1px rgb(124 200 255 / .6), inset 0 1px 1px rgb(255 255 255 / .16); }
+.nv-logo { position: relative; flex: none; width: 52px; height: 32px; display: grid; place-items: center; }
+.nv-logo svg { width: 22px; height: 32px; stroke: none; overflow: visible; }
+.nv-text { position: relative; display: grid; justify-items: start; min-width: 0; white-space: nowrap; }
+.nv-word { display: flex; font-size: 16px; line-height: 19px; letter-spacing: .02em; }
+.nv-word span { display: inline-block; transform-origin: 50% 100%; }
+.nv-word .b { font-weight: 700; } .nv-word .l { font-weight: 400; } .nv-word .sp { width: .28em; }
+.nivo small { color: #a9bacb; font-size: 13px; line-height: 17px; }
+.nivo > .nv-edge { width: 2px; height: 20px; top: 7px; border-radius: 2px; background: var(--sky); opacity: 0; }
+.nivo > .nv-ring { left: 4px; top: 4px; width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--sky); opacity: 0; }
+.nv-dl { position: relative; display: grid; place-items: center; margin-left: auto; margin-right: 11px; width: 30px; height: 30px; border-radius: 10px; background: rgb(124 200 255 / .16); color: var(--sky); }
+.nv-dl svg { width: 17px; height: 17px; stroke-width: 2.4; }
+/* Das Menü lässt der Ecke Platz */
+[data-screen="home"] #panel { padding-bottom: 84px; }
+@media (max-height: 700px) and (min-width: 821px) { #nivo { display: none; } [data-screen="home"] #panel { padding-bottom: 28px; } }
+@media (prefers-reduced-motion: reduce) { .gate:hover * { animation: none !important; } }

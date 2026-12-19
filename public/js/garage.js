@@ -47,8 +47,8 @@ function sunSign(q) {
 
 /* Kamerafahrten: yaw 0 = von vorn, Mitte (x, y, z) am Auto */
 const SHOTS = {
-  home: { yaw: 0.72, pitch: 0.09, dist: 7.6, x: 0, y: 0.62, z: 0 },
-  race: { yaw: 0.35, pitch: 0.12, dist: 8.2, x: 0, y: 0.7, z: 0 },
+  home: { yaw: 0.52, pitch: 0.09, dist: 7.6, x: 0, y: 0.62, z: 0 },
+  race: { yaw: 0.62, pitch: 0.12, dist: 8.2, x: 0, y: 0.7, z: 0 },
   pick: { yaw: 0.62, pitch: 0.1, dist: 7.4, x: 0, y: 0.6, z: 0 },
   garage: { yaw: 0.85, pitch: 0.14, dist: 7.8, x: 0, y: 0.6, z: 0 },
   rim: { yaw: 1.2, pitch: 0.07, dist: 4, x: 0.6, y: 0.4, z: 1 },
@@ -391,7 +391,18 @@ export class Garage {
       this.turn(v.yaw * dt, v.pitch * dt);
       for (const k in v) if (Math.abs((v[k] *= Math.exp(-dt * 9))) < 0.004) v[k] = 0;
     }
-    if (this.idle > 4 && !this.inside) m.yaw += Math.sin(this.t * 0.22) * 0.05 * dt;
+    /* Ruhe: das Auto pendelt. Im Menü immer um die Dreiviertel-Ansicht, in der Garage um den Blick, den man gewählt hat */
+    if (this.held || this.inside || (this.shot === "garage" && this.idle < 4)) this.rest = null;
+    else {
+      const menu = this.shot !== "garage", R = (this.rest ??= { yaw: m.yaw, t: 0 });
+      R.t += dt;
+      if (menu && this.idle > 2.5) {
+        const off = Math.atan2(Math.sin(R.yaw), Math.cos(R.yaw)), k = 1 - Math.exp(-dt * 1.1);
+        R.yaw -= off * k;
+        m.pitch -= m.pitch * k;
+      }
+      m.yaw = R.yaw + Math.sin(R.t * 0.3) * (menu ? 0.17 : 0.1);
+    }
     // Saallicht: beim Laden gedimmt, zum Tausch kurz aus, dann wieder an
     this.dim += ((this.swap ? 0 : this.loading ? 0.3 : 1) - this.dim) * (1 - Math.exp(-dt * (this.swap ? 16 : 5)));
     if (this.swap && this.dim < 0.05) this.swap();

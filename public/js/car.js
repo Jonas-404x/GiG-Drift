@@ -30,13 +30,13 @@ export const BOT_LOOKS = [
    white = wie stark auch farblose Stellen hinten rot leuchten (klare Rückleuchten),
    gain = Ausgleich für dunkle Texturen, Autos mit Klappscheinwerfern blinken nur fest im Stoßfänger, bulbs = eigene Lampen hinter dem Glas, wenn das Modell keine hat, turn = Blinker daneben. */
 const LAMPS = {
-  s15: { mats: /lights_lod0|k_tail$/, white: 0.1, gain: 2.6, bulbs: [0.55, 0.488, 1.915, 0.034], turn: [0.67, 0.47, 1.885, 0.017] },
-  sx180: { mats: /vehiclelights|94_lights|headlight/, white: 0.05, gain: 1.5, beam: 7, turn: [0.464, 0.388, 2.135, 0.02, 0.088, 0.05] },
-  ae86: { mats: /Reflector|TailightFrame/, white: 0.5, gain: 1.7, beam: 34 },
-  rx7: { mats: /Headlight_textures|poplamp/, white: 0.05, gain: 1.6 },
-  r34: { mats: /lamp_(head|tail|inner|reverse|front|fog)/, white: 0.03, gain: 0.3, head: { lamp_front: 0, lamp_head: 9 }, bulbs: [0.47, 0.612, 2.02, 0.034], turn: [0.63, 0.45, 2.0, 0.015] },
-  m3: { mats: /Glass_ext-red|Glass_-_Red|Headlamp_bulb/, white: 0.1, gain: 1.8 },
-  lp770: { mats: /LIGT/, white: 0.1, gain: 1.2 },
+  s15: { mats: /lights_lod0|k_tail$/, eye: [0.55, 0.488, 1.97], white: 0.1, gain: 2.6, bulbs: [0.55, 0.488, 1.915, 0.034], turn: [0.67, 0.47, 1.885, 0.017] },
+  sx180: { mats: /vehiclelights|94_lights|headlight/, eye: [0.51, 0.52, 2.02], white: 0.05, gain: 1.5, beam: 7, turn: [0.464, 0.388, 2.135, 0.02, 0.088, 0.05] },
+  ae86: { mats: /Reflector|TailightFrame/, eye: [0.51, 0.69, 1.98], white: 0.5, gain: 1.7, beam: 34 },
+  rx7: { mats: /Headlight_textures|poplamp/, eye: [0.61, 0.7, 1.92], white: 0.05, gain: 1.6 },
+  r34: { mats: /lamp_(head|tail|inner|reverse|front|fog)/, eye: [0.5, 0.61, 2.1], white: 0.03, gain: 0.3, head: { lamp_front: 0, lamp_head: 9 }, bulbs: [0.47, 0.612, 2.02, 0.034], turn: [0.63, 0.45, 2.0, 0.015] },
+  m3: { mats: /Glass_ext-red|Glass_-_Red|Headlamp_bulb/, eye: [0.56, 0.6, 2.05], white: 0.1, gain: 1.8 },
+  lp770: { mats: /LIGT/, eye: [0.7, 0.53, 2.1], white: 0.1, gain: 1.2 },
 };
 // Augenhöhe auf dem Fahrersitz (+x ist links). Der RX-7 fehlt: sein Modell hat innen nur Platzhalter.
 export const EYES = { s15: [-0.34, 1.0, -0.4], sx180: [0.34, 0.93, -0.34], ae86: [-0.34, 1.05, -0.45], r34: [-0.32, 1.05, -0.24], m3: [0.34, 1.07, -0.28], lp770: [0.35, 0.93, -0.3] };
@@ -294,26 +294,27 @@ const shadowTex = () => (shadowTex.t ??= canvasTex(128, 256, (g, w, h) => {
   g.roundRect(26, 26, w - 52, h - 52, 22);
   g.fill();
 }));
-const beamTex = () => (beamTex.t ??= canvasTex(256, 512, (g, w, h) => {
-  for (const x of [0.36, 0.64]) {
-    const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    r.addColorStop(0, "rgba(225,235,255,.6)");
-    r.addColorStop(0.4, "rgba(205,220,255,.2)");
-    r.addColorStop(1, "rgba(200,215,255,0)");
-    g.save();
-    g.translate(w * x, h * 0.7);
-    g.scale(w * 0.34, h * 0.68);
-    g.fillStyle = r;
-    g.fillRect(-1, -1, 2, 2);
-    g.restore();
-  }
-  // Zum Auto hin und vorn weich auslaufen
-  g.globalCompositeOperation = "destination-in";
-  const m = g.createLinearGradient(0, 0, 0, h);
-  for (const [t, a] of [[0, 0], [0.25, 0.7], [0.6, 1], [0.8, 0.55], [1, 0]]) m.addColorStop(t, `rgba(0,0,0,${a})`);
-  g.fillStyle = m;
-  g.fillRect(0, 0, w, h);
+/* Schein auf der Straße: zwei Kegel, die an den Lampen schmal beginnen und nach vorn breiter und schwächer werden */
+const BEAM_W = 12, BEAM_L = 22;
+const beamTex = () => (beamTex.t ??= canvasTex(192, 352, (g, w, h) => {
+  const img = g.createImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const d = (1 - (y + 0.5) / h) * BEAM_L, X = ((x + 0.5) / w - 0.5) * BEAM_W, near = clamp(d / 1.6, 0, 1), far = clamp((BEAM_L - d) / 9, 0, 1), i = (y * w + x) * 4;
+      let a = 0;
+      for (const o of [-1, 1]) {
+        const r = 0.2 + d * 0.19, u = (X - o * (0.55 + d * 0.035)) / r;
+        a += Math.exp(-u * u) / (1 + d * 0.11);
+      }
+      a *= near * near * smooth(far) * smooth(clamp((BEAM_W / 2 - Math.abs(X)) / 1.6, 0, 1));
+      img.data.set([214, 226, 255, Math.min(255, a * 190)], i);
+    }
+  g.putImageData(img, 0, 0);
 }));
+/* Ein Punktstrahler wird direkt vor der Lampe unendlich hell und brennt einen weißen Fleck in jede nahe Wand.
+   Ein Scheinwerfer ist eine Fläche: unter 3,5 m nimmt seine Helligkeit nicht weiter zu. Erkannt am eigenen Abfall. */
+const HEADLIGHT = 1.2505;
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace("pow( lightDistance, decayExponent )", `pow( abs( decayExponent - ${HEADLIGHT} ) < .0002 ? max( lightDistance, 3.5 ) : lightDistance, decayExponent )`);
 const smooth = (t) => t * t * (3 - 2 * t);
 // Öffnungswinkel: Türen schwenken vorn angeschlagen nach außen, Klappen um die Querachse
 const SWING = { door_l: ["y", -1.12], door_r: ["y", 1.12], hood: ["x", -0.95], trunk: ["x", 0.95] };
@@ -501,8 +502,8 @@ export class Car {
     const sh = (this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2), onGround(new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }))));
     sh.position.y = 0.03;
     sh.renderOrder = 1;
-    const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 19).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 })));
-    beam.position.set(0, 0.09, 11.2);
+    const beam = (this.beam = new THREE.Mesh(new THREE.PlaneGeometry(BEAM_W, BEAM_L).rotateX(-Math.PI / 2).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: beamTex(), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5 })));
+    beam.position.set(0, 0.09, LAMPS[model.id].eye[2] + BEAM_L / 2);
     beam.renderOrder = 1;
     this.group.add(sh, beam);
     onGround(beam.material);
@@ -736,6 +737,18 @@ export class Car {
     ["led_l", "led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 9 * f[i] : 0.12));
     ["bay_led_l", "bay_led_r"].forEach((n, i) => this.mats[n].color.copy(c).multiplyScalar(f[i] ? 2.6 * f[i] : 0.08));
   }
+  /* Echtes Licht, nur für eigene Autos: je Scheinwerfer ein Strahler genau an der Lampe */
+  addBeams(full) {
+    const [x, y, z] = LAMPS[this.model.id].eye;
+    this.full = full;
+    this.spots = [1, -1].map((side) => {
+      const l = new THREE.SpotLight(0xe6eeff, 0, 80, 0.46, 0.85, HEADLIGHT);
+      l.position.set(x * side, y, z);
+      l.target.position.set(x * side * 1.9, y - 1.1, z + 16);
+      this.body.add(l, l.target);
+      return l;
+    });
+  }
   /* Lichtkegel auf dem Boden folgt der Helligkeit der Scheinwerfer */
   shine() {
     this.beam.visible = this.headK > 0.01;
@@ -831,9 +844,9 @@ export class Car {
     this.signals(li, dt);
     this.lamps(s.brake, u < -0.5, head);
     this.shine();
-    if (this.spot) {
-      this.spot.intensity = this.spot.userData.full * this.headK;
-      this.spot.angle = 0.5 + 0.12 * this.lit.high;
+    for (const l of this.spots || []) {
+      l.intensity = this.full * this.headK;
+      l.angle = 0.46 + 0.12 * this.lit.high;
     }
     this.dice?.drive(s, dt);
     this.dash?.step({ rpm: s.rpm, speed: s.speed, gear: u < -0.5 ? -1 : s.gear, li, hand: this.hand, on: true }, dt, this.seen);

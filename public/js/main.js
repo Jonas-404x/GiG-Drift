@@ -14,7 +14,8 @@ import { TABS, DEFAULT_OPT, readOpt, selectQuality, raceOpt, CREDITS, clock } fr
 import { MOODS, TIMES } from "./sky.js";
 import { tuning, factsOf, tabsOf, picsFor, slider, unit, SHOT, PART_SHOT, PRESETS } from "./tuning.js";
 import { icon } from "./icons.js";
-import { ART, nivo } from "./art.js";
+import { ART } from "./art.js";
+import { NivoAd } from "./nivo.js";
 import { DriftAccount, PERKS } from "./account.js";
 
 const G = window.GiGDriftGame, P = window.GiGDriftPhysics, TUNE = window.GiGDriftTune, { LIGHT } = TUNE, $ = (s, r = document) => r.querySelector(s);
@@ -838,12 +839,13 @@ function loop(t) {
     garage.buzz = garage.rpm = bench.frame(dt);
     garage.revs = bench.on ? bench.rpm : 0;
     garage.frame(dt);
+    ad.frame(dt);
   }
   gfx.adapt(dt);
 }
 
 /* ---------- Start ---------- */
-$("#nivo").innerHTML = nivo();
+const ad = new NivoAd($("#nivo"));
 const q = new URLSearchParams(location.search), code = (q.get("join") || "").toUpperCase();
 newGarage();
 garage.show(true);

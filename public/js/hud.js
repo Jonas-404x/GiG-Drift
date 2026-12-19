@@ -4,30 +4,16 @@ const RANK = [[15000, "神", "Göttlich"], [7000, "凄", "Wahnsinn"], [3000, "�
 
 /* Strecke passend in ein Feld w × h einpassen; liefert eine Umrechnung Welt -> Feld */
 export function fitTrack(T, w, h, pad) {
-  const all = T.lot?.city?.coast ? [{x:-320,z:-320},{x:775,z:630}] : T.lot ? [-1, 1].map((s) => ({ x: s * T.lot.w, z: s * T.lot.l })) : T.pts, xs = all.map((p) => -p.x), zs = all.map((p) => -p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const all = T.lot?.city ? [{x:-800,z:-838},{x:924,z:762}] : T.lot ? [-1, 1].map((s) => ({ x: s * T.lot.w, z: s * T.lot.l })) : T.pts, xs = all.map((p) => -p.x), zs = all.map((p) => -p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
   const k = Math.min((w - pad * 2) / (x1 - x0), (h - pad * 2) / (z1 - z0)), ox = (w - (x1 - x0) * k) / 2 - x0 * k, oz = (h - (z1 - z0) * k) / 2 - z0 * k;
   return (p) => [ox - p.x * k, oz - p.z * k];
 }
 export function trackPath(T, w, h, pad = 8) {
   const to = fitTrack(T, w, h, pad);
-  if (T.lot?.city?.coast) {
-    const {X,Z,coast}=T.lot.city;
-    let path="";
-    const draw=points=>{path+=points.map(([x,z],i)=>(i?"L":"M")+to({x,z}).map(v=>v.toFixed(1)).join(" ")).join("")};
-    const ring=[];
-    for(let i=0;i<4;i++)for(let j=0;j<=8;j++){
-      const a=(i+j/8)*Math.PI/2;
-      ring.push([(i===0||i===3?248:-248)+57*Math.cos(a),(i<2?248:-248)+57*Math.sin(a)]);
-    }
-    draw(ring);path+="Z";
-    for(const [x,r] of X)draw([[x,r===13?-305:-276],[x,r===13?305:276]]);
-    for(const [z,r] of Z)draw([[r===13?-305:-276,z],[r===13?305:276,z]]);
-    draw([[-247,-180],[-247,178]]);draw([[36,-4],[156,-4]]);
-    for(const {nodes} of coast.routes)draw(nodes.filter((_,i)=>!(i%3)||i===nodes.length-1));
-    for(const {x,z,r} of coast.zones){
-      draw(Array.from({length:20},(_,i)=>[x+r*.82*Math.cos(i*Math.PI/10),z+r*.82*Math.sin(i*Math.PI/10)]));path+="Z";
-    }
-    return path;
+  if (T.lot?.city) {
+    const {streets,drives} = T.lot.city;
+    return [...streets,...drives].map(s=>s.points.filter((_,i)=>!(i%3)||i===s.points.length-1)
+      .map(([x,z],i)=>(i?"L":"M")+to({x,z}).map(v=>v.toFixed(2)).join(" ")).join("")).join("");
   }
   if (T.lot) {
     // Offener Platz: Umriss und Inseln
@@ -194,11 +180,11 @@ export class Hud {
     }
     g.clearRect(0, 0, c.width, c.height);
     g.lineJoin = "round";
-    const coast=T.lot?.city?.coast;
-    g.lineWidth = c.width * (coast ? .028 : .05);
+    const coast=T.lot?.city;
+    g.lineWidth = c.width * (coast ? .018 : .05);
     g.strokeStyle = "rgba(15,9,8,.6)";
     g.stroke(this.mapBase);
-    g.lineWidth = c.width * (coast ? .014 : .022);
+    g.lineWidth = c.width * (coast ? .008 : .022);
     g.strokeStyle = "#f6ead9";
     g.stroke(this.mapBase);
     const dot = (p, r, col) => {
@@ -210,10 +196,10 @@ export class Hud {
       g.strokeStyle = "rgba(15,9,8,.85)";
       g.stroke();
     };
-    if(coast) for(const zone of coast.zones) dot(zone,.018,"#ffc24d");
+    if(coast) for(const zone of coast.lots) dot(zone,.013,"#ffc24d");
     for (const e of players) if (e.id !== this.id) dot(e.s, coast ? .022 : .03, e.look.paint);
     const me = players.find((e) => e.id === this.id);
-    if (me) dot(me.s, coast ? .033 : .045, "#ff5a2a");
+    if (me) dot(me.s, coast ? .026 : .045, "#ff5a2a");
   }
   dispose() {
     clearTimeout(this.nt);

@@ -148,12 +148,7 @@ export class Race {
     this.scene.add(car.group);
     this.fx.attach(car);
     if (me && !this.gfx.potato) {
-      const l = new THREE.SpotLight(0xe6eeff, this.session.track.def.mood === "city" ? 210 : 170, 80, 0.5, 0.8, 1.25);
-      l.position.set(0, 0.75, 2.1);
-      l.target.position.set(0, 0.1, 16);
-      car.group.add(l, l.target);
-      l.userData.full = l.intensity;
-      car.spot = l;
+      car.addBeams(this.session.track.def.mood === "city" ? 115 : 95);
       if (this.gfx.q > 0 && hasStrobe(e.look, "bay")) {
         car.bay = new THREE.PointLight(0xffffff, 0, 3.4, 1.5);
         car.bay.position.set(0, 0.86, 1.2);
