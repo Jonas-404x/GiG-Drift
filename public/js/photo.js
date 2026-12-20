@@ -18,6 +18,16 @@ export class Photo {
     this.move = new THREE.Vector3();
     // Schräg von vorn ist der beste Anfang
     this.want = { yaw: s.heading + 0.62, pitch: 0.1, dist: 5.6, fov: 40 };
+    // Steht dort eine Wand oder ein Container, beginnt das Bild auf der nächsten freien Seite
+    const lot = race.session.track.lot, probe = { walls: lot?.islands || [], blocks: v.cam.blocks };
+    const free = (a) => {
+      const dx = Math.sin(a), dz = Math.cos(a), x = s.x + dx * 5.6, z = s.z + dz * 5.6;
+      return lot && !lot.city && (Math.abs(x) > lot.w - 0.6 || Math.abs(z) > lot.d - 0.6) ? 0 : v.cam.room.call(probe, s, dx, dz, 5.8);
+    };
+    for (const a of [0.62, -0.62, 2.5, -2.5, 1.57, -1.57, 0, Math.PI]) if (free(s.heading + a) === 1) {
+      this.want.yaw = s.heading + a;
+      break;
+    }
     this.now = { ...this.want };
     this.box = document.createElement("div");
     this.box.className = "shoot";

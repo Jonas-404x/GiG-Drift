@@ -25,12 +25,20 @@ Danach http://localhost:8095 öffnen (anderer Port: Umgebungsvariable `PORT`). F
 | Blinker links, rechts, beide | Q, E, X | Q, E, X | Num 4, 6, 8 | |
 | Blitzer | F | F | Num 7 | Steuerkreuz oben |
 | Unterboden, Hupe | N, G | N, G | Num ×, Num + | |
+| Reparieren | J | J | Num ÷ | Y halten |
+| Fotomodus | O | O | | |
 | Karte mit Routen | M | M | | Back |
 | Pause | Esc | Esc | Esc | Start |
 
 Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 
 **Driften:** in die Kurve lenken, Handbremse kurz antippen, sofort gegenlenken und mit Gas und Lenkung den Winkel halten. Wer nicht gegenlenkt, dreht sich. Zu viel Gegenlenken wirft das Auto in den Drift zur anderen Seite. Wer quer fährt, lädt Nitro.
+
+**Tandem:** Driften zwei Autos dicht beieinander in dieselbe Richtung, zählt der Drift mehr: unter 13 m ×1,5, unter 7,5 m ×2, unter 4,6 m ×3. Das gilt auch mit Bots.
+
+**Schaden:** Blech verbeult dort, wo es trifft, dazu Kratzer, Risse im Glas, schiefe Räder, tote Lampen und lose Klappen. Fahren lässt sich das Auto wie vorher. `J` repariert sofort. Abschalten: Schadensmodell in den Einstellungen der Runde. Verkehr und parkende Autos verformen sich nicht.
+
+**Fotomodus:** `O` oder im Pausenmenü. Allein steht die Zeit still, online hält nur das eigene Auto. Maus dreht, `W A S D` bewegt, `Q` und `E` ändern die Höhe, `H` blendet die Bedienung aus, `Enter` speichert.
 
 **Burnout:** Gas und Bremse zugleich halten. Mit Lenkung schwenkt das Heck um die Vorderräder.
 
@@ -50,8 +58,11 @@ Alle Tasten lassen sich unter Einstellungen, Steuerung neu belegen.
 | `public/shared/drift-traffic.js`, `midori-net.js` | Verkehr in der Stadt und sein Straßennetz (gepackt mit `scripts/pack-net.cjs`) |
 | `public/shared/drift-tune.js` | Was sich am Auto einstellen lässt, geprüft in Browser und Server |
 | `public/shared/drift-parked.js` | Parkende Autos: welche Stellplätze heute belegt sind, samt Kollision |
+| `public/shared/drift-damage.js` | Schaden: wo und wie tief ein Auto verbeult ist, gleich auf Server und Client |
 | `server.js` | Lobby und rechnender Server (60 Takte/s, 20 Zustände/s) |
 | `public/js/race.js` | Fahrt: Welt, Autos, Kameras, Anzeige, Ton |
+| `public/js/crash.js` | Verbeultes Blech, Kratzer, Glas, Trümmer und Reparatur |
+| `public/js/photo.js` | Fotomodus |
 | `public/js/traffic.js` | Zeichnet die Verkehrsautos, je Modell gesammelt |
 | `public/js/parked.js` | Zeichnet die parkenden Tuning-Autos |
 | `public/js/shop.js`, `zone.js` | Werkstatt Kita Works: Umbau in der laufenden Fahrt |
@@ -131,5 +142,7 @@ blender -b --factory-startup --python-exit-code 1 --python blender/prepare_car.p
 ```
 
 4. `CARS` in `drift-physics.js` ergänzen, dazu `DEFAULT` und `LAMPS` in `car.js`, `EYES` in `car.js`, die Rohrenden `PIPES` in `fx.js`, die Instrumente in `dash.js`, der Motor in `motors.js`, Eintrag in `WHEELS` in `drift-tune.js`.
+
+Ideen für die Karte samt Schnittstelle: siehe [docs/lebendige-stadt.md](docs/lebendige-stadt.md).
 
 Übernahme in GiG Games: siehe [INTEGRATION.md](INTEGRATION.md).

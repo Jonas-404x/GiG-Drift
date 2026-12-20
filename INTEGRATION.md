@@ -17,13 +17,14 @@ Die Schriften (IBM Plex) hat GiG schon. Beide Projekte nutzen three r180.
 ## 2. Server (`server.js` von GiG)
 
 - `GAMES` ergänzen: `drift: require("./public/drift/shared/drift-game.js")`, dazu `"drift"` in `ORDER`.
-- `DEFAULT_SETTINGS.drift = { track: "yard", bots: 3, level: 1, traffic: 2, collisions: true }`.
+- `DEFAULT_SETTINGS.drift = { track: "yard", bots: 3, level: 1, traffic: 2, collisions: true, damage: true }`.
 - Im `settings`-Ereignis die Felder prüfen. Vorlage: `cleanSettings` in `server.js` hier.
 - `controls` braucht nichts Neues: genutzt werden `axis`, `throttle`, `drift`, `tilt` (Nitro) und `seq`.
 - `init`, `tick`, `input`, `view`, `score`, `detail`, `duration`, `meta` haben das GiG-Format. Bots heißen `bot:1` usw.; GiG erlaubt bisher 3, das Spiel kann 7. In der Stadt gibt es keine Bots, dafür `traffic` (0 bis 3); `view()` schickt ihn in jedem dritten Zustand mit.
 - Lackfarben der Spieler: `options.looks = { [id]: { car, paint, rim } }` an `init` geben, sie stehen dann in `meta.looks`.
 - Mehr am Auto: `look` darf alle Felder aus `BASE` in `drift-tune.js` tragen. Auf dem Server mit `GiGDriftTune.clean(look, car, vorher)` prüfen (Vorlage: `cleanLook`). Fehlende Felder bedeuten Serienzustand.
 - Licht, Blinker, Blitzer, Hupe: Eingabe `{ action: "lights", value: 0…127 }`, die Bits stehen in `LIGHT`. GiG muss die Aktion an `input` durchreichen.
+- Reparieren: Eingabe `{ action: "repair" }`, auch diese Aktion muss GiG durchreichen. Die Beulen kommen mit `view()`.
 - Es gibt keinen Sieger und kein Ziel. GiG braucht ein Ende, deshalb liefert `duration` eine Stunde; `score` sind die Drift-Punkte.
 - Burnout (Gas und Bremse zugleich) kommt als `throttle: 1, tilt: -1` an. GiG muss `tilt` deshalb von -1 bis 1 durchlassen.
 - Später einsteigen: beim Beitritt `join(state, id, now)`, beim Verlassen `leave(state, id)` rufen und das Roster neu verschicken. Vorlage: `board` und `leave` in `server.js` hier.
@@ -34,6 +35,7 @@ Vor allen Modulen:
 
 ```html
 <script type="importmap">{"imports":{"three":"/vendor/three.module.min.js","three/addons/":"/vendor/three-addons/"}}</script>
+<script src="/drift/shared/drift-damage.js"></script>
 <script src="/drift/shared/drift-physics.js"></script>
 <script src="/drift/shared/drift-tune.js"></script>
 <script src="/drift/shared/midori-net.js"></script>
@@ -79,6 +81,8 @@ let last = performance.now();
 Große Karte: `race.onmap` aufrufen lassen, wenn sie aufgehen soll (Klick auf die Minimap), und für die Taste M auf die Aktion `map` aus `input.js` hören. Dann `new BigMap(race, onclose)` aus `map.js` öffnen; Vorlage ist `openMap` in `main.js`. Das Aussehen der Karte steht in `public/css/style.css` unter `#bigmap` und `.bm-*`. Ohne das läuft alles andere trotzdem, einschließlich Minimap und Pfeil zu Mitfahrern.
 
 Werkstatt Kita Works: erscheint nur, wenn `onshop(n)` an `Race` übergeben wird. Vorlage sind `workshop` und `pickup` in `main.js`.
+
+Fotomodus: `race.shoot(onclose)` öffnet ihn, Vorlage ist `shoot` in `main.js`. Das Aussehen steht in `style.css` unter `.shoot`.
 
 Beim Einbau zu prüfen:
 
