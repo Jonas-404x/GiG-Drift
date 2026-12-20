@@ -22,7 +22,7 @@ export class Photo {
     const lot = race.session.track.lot, probe = { walls: lot?.islands || [], blocks: v.cam.blocks };
     const free = (a) => {
       const dx = Math.sin(a), dz = Math.cos(a), x = s.x + dx * 5.6, z = s.z + dz * 5.6;
-      return lot && !lot.city && (Math.abs(x) > lot.w - 0.6 || Math.abs(z) > lot.d - 0.6) ? 0 : v.cam.room.call(probe, s, dx, dz, 5.8);
+      return lot && !lot.city && (Math.abs(x) > lot.w - 0.6 || Math.abs(z) > lot.l - 0.6) ? 0 : v.cam.room.call(probe, s, dx, dz, 5.8);
     };
     for (const a of [0.62, -0.62, 2.5, -2.5, 1.57, -1.57, 0, Math.PI]) if (free(s.heading + a) === 1) {
       this.want.yaw = s.heading + a;

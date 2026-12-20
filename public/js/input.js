@@ -18,11 +18,14 @@ let USED = new Set();
 const CODE = /^[A-Za-z0-9]{2,24}$/;
 /* Gespeicherte Belegung übernehmen; Unbekanntes wird ignoriert */
 export function setBinds(saved = {}) {
-  for (const m in DEFAULTS)
+  for (const m in DEFAULTS) {
+    // Kommt später eine Aktion dazu, nimmt sie keine Taste weg, die schon selbst vergeben wurde
+    const own = new Set(Object.values(saved[m] || {}).flat());
     for (const [a] of ACTIONS) {
       const l = saved[m]?.[a];
-      MAPS[m][a] = Array.isArray(l) ? l.filter((c) => typeof c === "string" && CODE.test(c)).slice(0, 2) : [...DEFAULTS[m][a]];
+      MAPS[m][a] = Array.isArray(l) ? l.filter((c) => typeof c === "string" && CODE.test(c)).slice(0, 2) : DEFAULTS[m][a].filter((c) => !own.has(c));
     }
+  }
   USED = new Set(Object.values(MAPS).flatMap((m) => Object.values(m).flat()));
 }
 setBinds();
