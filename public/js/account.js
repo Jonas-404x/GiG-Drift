@@ -8,7 +8,7 @@ const sdk = () => window.GiGFirebase;
 const loadSdk = () => new Promise((ok, no) => {
   if (sdk()) return ok();
   const s = document.createElement("script");
-  s.src = "/vendor/firebase-auth.js";
+  s.src = "vendor/firebase-auth.js";
   s.onload = ok;
   s.onerror = () => no(Error("Der Kontodienst konnte nicht geladen werden."));
   document.head.append(s);
@@ -71,7 +71,7 @@ export class DriftAccount {
     const headers = {};
     if (user) headers.Authorization = "Bearer " + (await sdk().getIdToken(user, fresh));
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const r = await fetch("/api/account" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: !!body && document.hidden });
+    const r = await fetch("api/account" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: !!body && document.hidden });
     const data = await r.json().catch(() => ({}));
     if (r.ok && data.ok !== false) return data;
     // Abgelaufene Anmeldung: einmal mit frischem Ausweis wiederholen
@@ -338,7 +338,7 @@ export class DriftAccount {
   /* Mit Rücklink, solange Firebase diese Adresse kennt; sonst ohne, damit die E-Mail trotzdem ankommt */
   async mail(send) {
     try {
-      await send({ url: location.origin });
+      await send({ url: location.href.split(/[?#]/)[0] });
     } catch (e) {
       if (!/continue-uri/.test(e.code || "")) throw e;
       await send(undefined);

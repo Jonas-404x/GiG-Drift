@@ -10,8 +10,8 @@ const script = (src) => new Promise((ok, no) => {
 export class Net {
   async connect() {
     if (this.socket?.connected) return;
-    if (!window.io) await script("/socket.io/socket.io.js");
-    this.socket ??= window.io({ autoConnect: false, transports: ["websocket", "polling"] });
+    if (!window.io) await script("socket.io/socket.io.js");
+    this.socket ??= window.io({ autoConnect: false, transports: ["websocket", "polling"], path: new URL("socket.io", location.href).pathname }) // relativ: auch unter /drift/ auf dem gemeinsamen Server;
     if (!this.bound) {
       this.bound = true;
       this.socket.on("room", (r) => ((this.room = r), this.onroom?.(r)));

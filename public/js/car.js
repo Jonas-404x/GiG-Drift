@@ -158,7 +158,7 @@ async function stubborn(job) {
 }
 const cache = new Map();
 let loader;
-const newLoader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/addons/libs/draco/gltf/"));
+const newLoader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("vendor/three/addons/libs/draco/gltf/"));
 /* low: false = voll, true = leichte Fassung mit derselben Form, "far" = nur für Autos in einiger Entfernung */
 export function loadCar(id = "s15", low = false, base = "models/", onprogress) {
   const key = id + (low === "far" ? "_far" : low ? "_low" : "");
